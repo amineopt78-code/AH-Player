@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -108,7 +111,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val context = LocalContext.current
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
 
-    val player = remember(request.url, request.headersJson, request.subtitleUrl, request.subtitleText) {
+    val player = remember(request.headersJson) {
         val headers = try {
             val json = JSONObject(request.headersJson)
             buildMap {
@@ -153,15 +156,61 @@ private fun PlayerScreen(request: PlaybackRequest) {
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory))
             .build()
             .apply {
-                setMediaItem(itemBuilder.build())
-                playWhenReady = true
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         playbackError = error.message ?: "تعذر تشغيل الحلقة"
                     }
                 })
-                prepare()
             }
+    }
+
+    LaunchedEffect(request, player) {
+        playbackError = null
+        try {
+            val resolvedUrl = withContext(Dispatchers.IO) {
+                val host = Uri.parse(request.url).host.orEmpty().lowercase()
+                if (host == "mediafire.com" || host.endsWith(".mediafire.com")) {
+                    MediaFireResolver.resolve(request.url)
+                } else request.url
+            }
+            val headers = try {
+                val json = JSONObject(request.headersJson)
+                buildMap {
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        put(key, json.optString(key))
+                    }
+                }
+            } catch (_: Exception) { emptyMap() }
+            val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
+            val subtitleUri = when {
+                !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
+                !request.subtitleText.isNullOrBlank() -> {
+                    val file = File(context.cacheDir, "ahplayer-subtitle-${request.url.hashCode()}.srt")
+                    file.writeText(request.subtitleText)
+                    Uri.fromFile(file)
+                }
+                else -> null
+            }
+            if (subtitleUri != null) {
+                val mime = request.subtitleMimeType
+                    ?: if (request.subtitleUrl?.endsWith(".vtt", true) == true) MimeTypes.TEXT_VTT
+                    else MimeTypes.APPLICATION_SUBRIP
+                itemBuilder.setSubtitleConfigurations(listOf(
+                    MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                        .setMimeType(mime)
+                        .setLanguage(request.subtitleLanguage)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                ))
+            }
+            player.setMediaItem(itemBuilder.build())
+            player.playWhenReady = true
+            player.prepare()
+        } catch (error: Exception) {
+            playbackError = error.message ?: "تعذر تجهيز الحلقة"
+        }
     }
 
     DisposableEffect(player) { onDispose { player.release() } }
