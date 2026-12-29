@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -68,7 +69,8 @@ private data class PlaybackRequest(
     val subtitleMimeType: String?,
     val subtitleFormat: String,
     val subtitleLanguage: String,
-    val positionMs: Long
+    val positionMs: Long,
+    val progressKey: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -111,7 +113,8 @@ class MainActivity : ComponentActivity() {
             subtitleMimeType = source.getStringExtra("subtitleMimeType"),
             subtitleFormat = source.getStringExtra("subtitleFormat") ?: "",
             subtitleLanguage = source.getStringExtra("subtitleLanguage") ?: "ar",
-            positionMs = source.getLongExtra("position", 0L).coerceAtLeast(0L)
+            positionMs = source.getLongExtra("position", 0L).coerceAtLeast(0L),
+            progressKey = source.getStringExtra("progressKey")?.takeIf { it.isNotBlank() } ?: url
         )
     }
 }
@@ -130,6 +133,8 @@ private fun WelcomeScreen() {
 private fun PlayerScreen(request: PlaybackRequest) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val progressKey = request.progressKey.ifBlank { request.url }
+    val progressPrefs = remember(context) { context.getSharedPreferences("ah_player_progress", Context.MODE_PRIVATE) }
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
     var fullscreen by remember(request.url) { mutableStateOf(false) }
     var showControls by remember(request.url) { mutableStateOf(false) }
@@ -238,7 +243,9 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 ))
             }
             player.setMediaItem(itemBuilder.build())
-            if (request.positionMs > 0L) player.seekTo(request.positionMs)
+            val savedPosition = progressPrefs.getLong(progressKey, 0L).coerceAtLeast(0L)
+            val resumePosition = maxOf(request.positionMs, savedPosition)
+            if (resumePosition > 0L) player.seekTo(resumePosition)
             player.playWhenReady = true
             player.prepare()
         } catch (error: Exception) {
@@ -246,7 +253,30 @@ private fun PlayerScreen(request: PlaybackRequest) {
         }
     }
 
-    DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(player, progressKey) {
+        while (true) {
+            delay(4_000)
+            val position = player.currentPosition.coerceAtLeast(0L)
+            val duration = player.duration
+            if (position > 0L && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
+                if (position >= duration - 8_000L) progressPrefs.edit().remove(progressKey).apply()
+                else progressPrefs.edit().putLong(progressKey, position).apply()
+            }
+        }
+    }
+
+    DisposableEffect(player, progressKey) {
+        onDispose {
+            val position = player.currentPosition.coerceAtLeast(0L)
+            val duration = player.duration
+            if (position > 0L && (duration <= 0L || duration == androidx.media3.common.C.TIME_UNSET || position < duration - 8_000L)) {
+                progressPrefs.edit().putLong(progressKey, position).apply()
+            } else if (duration > 0L && position >= duration - 8_000L) {
+                progressPrefs.edit().remove(progressKey).apply()
+            }
+            player.release()
+        }
+    }
 
     DisposableEffect(fullscreen) {
         val window = activity?.window
