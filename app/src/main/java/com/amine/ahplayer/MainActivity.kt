@@ -4,6 +4,8 @@ import android.content.Intent
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
@@ -130,11 +132,25 @@ private fun PlayerScreen(request: PlaybackRequest) {
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
     var fullscreen by remember(request.url) { mutableStateOf(false) }
     var showControls by remember(request.url) { mutableStateOf(false) }
+    var locked by remember(request.url) { mutableStateOf(false) }
     var speed by remember(request.url) { mutableStateOf(1f) }
     var brightness by remember(request.url) { mutableStateOf(0.65f) }
     var volume by remember(request.url) { mutableStateOf(0.65f) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
+    val gestureDetector = remember(player) {
+        GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(event: MotionEvent): Boolean {
+                if (locked) return true
+                val view = playerViewHolder[0] ?: return true
+                val delta = if (event.x >= view.width / 2f) 10_000L else -10_000L
+                val target = (player.currentPosition + delta).coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                player.seekTo(target)
+                view.showController()
+                return true
+            }
+        })
+    }
 
     val player = remember(request.url, request.headersJson) {
         val headers = try {
@@ -274,7 +290,13 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         playerViewHolder[0] = this
                         useController = true
                         setControllerShowTimeoutMs(if (player.isPlaying) 4_000 else 0)
-                        setControllerHideOnTouch(false)
+                        setControllerHideOnTouch(true)
+                        setOnTouchListener { _, event ->
+                            if (locked) true else {
+                                gestureDetector.onTouchEvent(event)
+                                false
+                            }
+                        }
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             showControls = visibility == android.view.View.VISIBLE
                         })
@@ -290,7 +312,13 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (showControls) {
+            if (locked) {
+                MiniControl("🔓 إلغاء القفل") {
+                    locked = false
+                    playerViewHolder[0]?.showController()
+                }
+                // Keep only the unlock control available while locked.
+            } else if (showControls) {
                 Row(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -324,18 +352,35 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 }
             }
 
-            // These two essential controls stay visible at the lower-right corner.
+            if (!locked && showControls) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniControl("−10 ث") { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                    MiniControl("+10 ث") {
+                        val end = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
+                    }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MiniControl("🔒 قفل") {
+                        locked = true
+                        playerViewHolder[0]?.hideController()
+                    }
+                }
+            }
+
+            // Fullscreen also rotates the device; a separate rotate button is unnecessary.
             Row(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MiniControl("⟳") {
-                    activity?.requestedOrientation =
-                        if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                }
-                MiniControl(if (fullscreen) "تصغير" else "⛶") {
+                MiniControl(if (fullscreen) "تصغير" else "⛶ ملء الشاشة") {
                     fullscreen = !fullscreen
                     activity?.requestedOrientation =
                         if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
