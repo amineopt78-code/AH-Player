@@ -118,40 +118,24 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 val keys = json.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
-                    put(key, json.optString(key))
+                    val value = json.optString(key)
+                    if (key.matches(Regex("[A-Za-z0-9-]+")) &&
+                        !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
+                        value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) {
+                        put(key, value)
+                    }
                 }
             }
         } catch (_: Exception) { emptyMap() }
-
+        val safeHeaders = headers.toMutableMap()
+        if (!safeHeaders.keys.any { it.equals("User-Agent", true) }) {
+            safeHeaders["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+        }
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20_000)
+            .setAllowCrossProtocolRedirects(false)
+            .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
-            .setDefaultRequestProperties(headers)
-
-        val itemBuilder = MediaItem.Builder().setUri(Uri.parse(request.url)).setMediaId(request.url)
-        val subtitleUri = when {
-            !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
-            !request.subtitleText.isNullOrBlank() -> {
-                val file = File(context.cacheDir, "ahplayer-subtitle-${request.url.hashCode()}.srt")
-                file.writeText(request.subtitleText)
-                Uri.fromFile(file)
-            }
-            else -> null
-        }
-        if (subtitleUri != null) {
-            val mime = request.subtitleMimeType
-                ?: if (request.subtitleUrl?.endsWith(".vtt", true) == true) MimeTypes.TEXT_VTT
-                else MimeTypes.APPLICATION_SUBRIP
-            itemBuilder.setSubtitleConfigurations(listOf(
-                MediaItem.SubtitleConfiguration.Builder(subtitleUri)
-                    .setMimeType(mime)
-                    .setLanguage(request.subtitleLanguage)
-                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    .build()
-            ))
-        }
-
+            .setDefaultRequestProperties(safeHeaders)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory))
             .build()
@@ -169,9 +153,18 @@ private fun PlayerScreen(request: PlaybackRequest) {
         try {
             val resolvedUrl = withContext(Dispatchers.IO) {
                 val host = Uri.parse(request.url).host.orEmpty().lowercase()
-                if (host == "mediafire.com" || host.endsWith(".mediafire.com")) {
-                    MediaFireResolver.resolve(request.url)
-                } else request.url
+                when {
+                    host == "mediafire.com" || host.endsWith(".mediafire.com") ->
+                        MediaFireResolver.resolve(request.url)
+                    (host == "pixeldrain.com" || host.endsWith(".pixeldrain.com") ||
+                     host == "pixeldrain.net" || host.endsWith(".pixeldrain.net") ||
+                     host == "pixeldrain.dev" || host.endsWith(".pixeldrain.dev")) -> {
+                        val id = Regex("^/(?:u|api/file)/([A-Za-z0-9_-]+)/?$")
+                            .find(Uri.parse(request.url).path.orEmpty())?.groupValues?.get(1)
+                        if (id != null) "https://$host/api/file/$id" else request.url
+                    }
+                    else -> request.url
+                }
             }
             val headers = try {
                 val json = JSONObject(request.headersJson)
