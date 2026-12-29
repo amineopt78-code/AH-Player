@@ -134,6 +134,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
     var brightness by remember(request.url) { mutableStateOf(0.65f) }
     var volume by remember(request.url) { mutableStateOf(0.65f) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+    val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
 
     val player = remember(request.url, request.headersJson) {
         val headers = try {
@@ -167,6 +168,11 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         playbackError = error.message ?: "تعذر تشغيل الحلقة"
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        playerViewHolder[0]?.setControllerShowTimeoutMs(if (isPlaying) 4_000 else 0)
+                        if (!isPlaying) playerViewHolder[0]?.showController()
                     }
                 })
             }
@@ -224,13 +230,6 @@ private fun PlayerScreen(request: PlaybackRequest) {
 
     DisposableEffect(player) { onDispose { player.release() } }
 
-    LaunchedEffect(showControls) {
-        if (showControls) {
-            kotlinx.coroutines.delay(4_000)
-            showControls = false
-        }
-    }
-
     DisposableEffect(fullscreen) {
         val window = activity?.window
         if (fullscreen) {
@@ -272,20 +271,23 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
-                        useController = false
+                        playerViewHolder[0] = this
+                        useController = true
+                        setControllerShowTimeoutMs(if (player.isPlaying) 4_000 else 0)
+                        setControllerHideOnTouch(false)
+                        setControllerVisibilityListener { visibility ->
+                            showControls = visibility == android.view.View.VISIBLE
+                        }
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
                 },
-                update = { it.player = player },
+                update = {
+                    it.player = player
+                    playerViewHolder[0] = it
+                    it.setControllerShowTimeoutMs(if (player.isPlaying) 4_000 else 0)
+                },
                 modifier = Modifier.fillMaxSize()
-            )
-
-            // Tap the video surface to reveal the compact secondary controls.
-            Box(
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectTapGestures { showControls = true }
-                }
             )
 
             if (showControls) {
