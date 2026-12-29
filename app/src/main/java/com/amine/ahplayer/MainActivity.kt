@@ -138,19 +138,6 @@ private fun PlayerScreen(request: PlaybackRequest) {
     var volume by remember(request.url) { mutableStateOf(0.65f) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
-    val gestureDetector = remember(player) {
-        GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDoubleTap(event: MotionEvent): Boolean {
-                if (locked) return true
-                val view = playerViewHolder[0] ?: return true
-                val delta = if (event.x >= view.width / 2f) 10_000L else -10_000L
-                val target = (player.currentPosition + delta).coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
-                player.seekTo(target)
-                view.showController()
-                return true
-            }
-        })
-    }
 
     val player = remember(request.url, request.headersJson) {
         val headers = try {
@@ -192,6 +179,20 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     }
                 })
             }
+    }
+
+    val gestureDetector = remember(player) {
+        GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(event: MotionEvent): Boolean {
+                if (locked) return true
+                val view = playerViewHolder[0] ?: return true
+                val delta = if (event.x >= view.width / 2f) 10_000L else -10_000L
+                val target = (player.currentPosition + delta).coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                player.seekTo(target)
+                view.showController()
+                return true
+            }
+        })
     }
 
     LaunchedEffect(request, player) {
