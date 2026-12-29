@@ -294,7 +294,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Button(onClick = {
                         brightness = (brightness - 0.1f).coerceAtLeast(0.05f)
-                        activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
+                        activity?.let { host -> host.window.attributes = host.window.attributes.apply { screenBrightness = brightness } }
                     }) { Text("إضاءة −") }
                     Button(onClick = {
                         brightness = (brightness + 0.1f).coerceAtMost(1f)
