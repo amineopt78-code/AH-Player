@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
@@ -142,7 +141,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     val value = json.optString(key)
                     if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                         !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                        value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) {
+                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) {
                         put(key, value)
                     }
                 }
