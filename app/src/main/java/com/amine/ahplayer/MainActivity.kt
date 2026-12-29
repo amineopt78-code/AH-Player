@@ -356,17 +356,6 @@ private fun PlayerScreen(request: PlaybackRequest) {
 
             if (!locked && showControls) {
                 Row(
-                    modifier = Modifier.align(Alignment.Center).padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MiniControl("−10 ث") { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }
-                    MiniControl("+10 ث") {
-                        val end = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(end))
-                    }
-                }
-                Row(
                     modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
