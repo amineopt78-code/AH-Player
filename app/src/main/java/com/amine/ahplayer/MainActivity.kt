@@ -10,6 +10,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Button
@@ -126,6 +129,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val activity = context as? Activity
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
     var fullscreen by remember(request.url) { mutableStateOf(false) }
+    var showControls by remember(request.url) { mutableStateOf(false) }
     var speed by remember(request.url) { mutableStateOf(1f) }
     var brightness by remember(request.url) { mutableStateOf(0.65f) }
     var volume by remember(request.url) { mutableStateOf(0.65f) }
@@ -220,6 +224,13 @@ private fun PlayerScreen(request: PlaybackRequest) {
 
     DisposableEffect(player) { onDispose { player.release() } }
 
+    LaunchedEffect(showControls) {
+        if (showControls) {
+            kotlinx.coroutines.delay(4_000)
+            showControls = false
+        }
+    }
+
     DisposableEffect(fullscreen) {
         val window = activity?.window
         if (fullscreen) {
@@ -261,7 +272,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
-                        useController = true
+                        useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
@@ -269,51 +280,83 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 update = { it.player = player },
                 modifier = Modifier.fillMaxSize()
             )
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Button(onClick = {
-                        fullscreen = !fullscreen
-                        if (fullscreen) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        else activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }) { Text(if (fullscreen) "تصغير" else "ملء الشاشة") }
-                    Button(onClick = {
-                        activity?.requestedOrientation = if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }) { Text("⟳ تدوير") }
-                    Button(onClick = {
+
+            // Tap the video surface to reveal the compact secondary controls.
+            Box(
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures { showControls = true }
+                }
+            )
+
+            if (showControls) {
+                Row(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    MiniControl("− إضاءة") {
+                        brightness = (brightness - 0.1f).coerceAtLeast(0.05f)
+                        activity?.let { host ->
+                            host.window.attributes = host.window.attributes.apply { screenBrightness = brightness }
+                        }
+                    }
+                    MiniControl("+ إضاءة") {
+                        brightness = (brightness + 0.1f).coerceAtMost(1f)
+                        activity?.let { host ->
+                            host.window.attributes = host.window.attributes.apply { screenBrightness = brightness }
+                        }
+                    }
+                    MiniControl("− صوت") {
+                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
+                    }
+                    MiniControl("+ صوت") {
+                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                    }
+                    MiniControl("${speed}×") {
                         val next = (speeds.indexOf(speed).let { if (it < 0) 1 else it } + 1) % speeds.size
                         speed = speeds[next]
                         player.setPlaybackSpeed(speed)
-                    }) { Text("${speed}×") }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Button(onClick = {
-                        brightness = (brightness - 0.1f).coerceAtLeast(0.05f)
-                        activity?.let { host -> host.window.attributes = host.window.attributes.apply { screenBrightness = brightness } }
-                    }) { Text("إضاءة −") }
-                    Button(onClick = {
-                        brightness = (brightness + 0.1f).coerceAtMost(1f)
-                        activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
-                    }) { Text("إضاءة +") }
-                    Button(onClick = {
-                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
-                        volume = (volume - 0.1f).coerceAtLeast(0f)
-                    }) { Text("صوت −") }
-                    Button(onClick = {
-                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
-                        volume = (volume + 0.1f).coerceAtMost(1f)
-                    }) { Text("صوت +") }
+            }
+
+            // These two essential controls stay visible at the lower-right corner.
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MiniControl("⟳") {
+                    activity?.requestedOrientation =
+                        if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                MiniControl(if (fullscreen) "تصغير" else "⛶") {
+                    fullscreen = !fullscreen
+                    activity?.requestedOrientation =
+                        if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
             }
         }
         if (!fullscreen) playbackError?.let {
             Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(16.dp))
         }
+    }
+}
+
+
+@Composable
+private fun MiniControl(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .background(Color(0xCC171923), RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
     }
 }
