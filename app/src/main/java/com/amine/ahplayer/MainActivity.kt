@@ -52,7 +52,9 @@ private data class PlaybackRequest(
     val subtitleUrl: String?,
     val subtitleText: String?,
     val subtitleMimeType: String?,
-    val subtitleLanguage: String
+    val subtitleFormat: String,
+    val subtitleLanguage: String,
+    val positionMs: Long
 )
 
 class MainActivity : ComponentActivity() {
@@ -92,7 +94,9 @@ class MainActivity : ComponentActivity() {
             subtitleUrl = intent.getStringExtra("subtitleUrl") ?: data?.getQueryParameter("subtitleUrl"),
             subtitleText = intent.getStringExtra("subtitleText"),
             subtitleMimeType = intent.getStringExtra("subtitleMimeType"),
-            subtitleLanguage = intent.getStringExtra("subtitleLanguage") ?: "ar"
+            subtitleFormat = intent.getStringExtra("subtitleFormat") ?: "",
+            subtitleLanguage = intent.getStringExtra("subtitleLanguage") ?: "ar",
+            positionMs = intent.getLongExtra("position", 0L).coerceAtLeast(0L)
         )
     }
 }
@@ -171,7 +175,8 @@ private fun PlayerScreen(request: PlaybackRequest) {
             val subtitleUri = when {
                 !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
                 !request.subtitleText.isNullOrBlank() -> {
-                    val file = File(context.cacheDir, "ahplayer-subtitle-${request.url.hashCode()}.srt")
+                    val extension = if (request.subtitleFormat.equals("vtt", true)) "vtt" else "srt"
+                    val file = File(context.cacheDir, "ahplayer-subtitle-${request.url.hashCode()}.$extension")
                     file.writeText(request.subtitleText)
                     Uri.fromFile(file)
                 }
@@ -190,6 +195,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                 ))
             }
             player.setMediaItem(itemBuilder.build())
+            if (request.positionMs > 0L) player.seekTo(request.positionMs)
             player.playWhenReady = true
             player.prepare()
         } catch (error: Exception) {
