@@ -275,9 +275,9 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         useController = true
                         setControllerShowTimeoutMs(if (player.isPlaying) 4_000 else 0)
                         setControllerHideOnTouch(false)
-                        setControllerVisibilityListener { visibility ->
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             showControls = visibility == android.view.View.VISIBLE
-                        }
+                        })
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
