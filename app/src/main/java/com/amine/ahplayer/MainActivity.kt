@@ -37,6 +37,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -83,7 +84,7 @@ class MainActivity : ComponentActivity() {
     private fun requestFromIntent(intent: Intent?): PlaybackRequest? {
         val data = intent?.data
         val url = intent?.getStringExtra("url") ?: data?.getQueryParameter("url") ?: return null
-        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return null
+        if (!url.startsWith("https://", true)) return null
         return PlaybackRequest(
             url = url,
             title = intent.getStringExtra("title") ?: data?.getQueryParameter("title") ?: "AH Player",
@@ -137,7 +138,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
             .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(safeHeaders)
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
             .build()
             .apply {
                 addListener(object : Player.Listener {
