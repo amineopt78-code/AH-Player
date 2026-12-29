@@ -84,19 +84,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestFromIntent(intent: Intent?): PlaybackRequest? {
-        val data = intent?.data
-        val url = intent?.getStringExtra("url") ?: data?.getQueryParameter("url") ?: return null
+        val source = intent ?: return null
+        val data = source.data
+        val url = source.getStringExtra("url") ?: data?.getQueryParameter("url") ?: return null
         if (!url.startsWith("https://", true)) return null
         return PlaybackRequest(
             url = url,
-            title = intent.getStringExtra("title") ?: data?.getQueryParameter("title") ?: "AH Player",
-            headersJson = intent.getStringExtra("headersJson") ?: data?.getQueryParameter("headersJson").orEmpty(),
-            subtitleUrl = intent.getStringExtra("subtitleUrl") ?: data?.getQueryParameter("subtitleUrl"),
-            subtitleText = intent.getStringExtra("subtitleText"),
-            subtitleMimeType = intent.getStringExtra("subtitleMimeType"),
-            subtitleFormat = intent.getStringExtra("subtitleFormat") ?: "",
-            subtitleLanguage = intent.getStringExtra("subtitleLanguage") ?: "ar",
-            positionMs = intent.getLongExtra("position", 0L).coerceAtLeast(0L)
+            title = source.getStringExtra("title") ?: data?.getQueryParameter("title") ?: "AH Player",
+            headersJson = source.getStringExtra("headersJson") ?: data?.getQueryParameter("headersJson").orEmpty(),
+            subtitleUrl = source.getStringExtra("subtitleUrl") ?: data?.getQueryParameter("subtitleUrl"),
+            subtitleText = source.getStringExtra("subtitleText"),
+            subtitleMimeType = source.getStringExtra("subtitleMimeType"),
+            subtitleFormat = source.getStringExtra("subtitleFormat") ?: "",
+            subtitleLanguage = source.getStringExtra("subtitleLanguage") ?: "ar",
+            positionMs = source.getLongExtra("position", 0L).coerceAtLeast(0L)
         )
     }
 }
