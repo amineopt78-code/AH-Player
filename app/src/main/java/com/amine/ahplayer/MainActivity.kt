@@ -111,7 +111,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val context = LocalContext.current
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
 
-    val player = remember(request.headersJson) {
+    val player = remember(request.url, request.headersJson) {
         val headers = try {
             val json = JSONObject(request.headersJson)
             buildMap {
@@ -166,16 +166,6 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     else -> request.url
                 }
             }
-            val headers = try {
-                val json = JSONObject(request.headersJson)
-                buildMap {
-                    val keys = json.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        put(key, json.optString(key))
-                    }
-                }
-            } catch (_: Exception) { emptyMap() }
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
             val subtitleUri = when {
                 !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
