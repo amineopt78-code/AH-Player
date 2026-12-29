@@ -1,6 +1,10 @@
 package com.amine.ahplayer
 
 import android.content.Intent
+import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,8 +16,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -115,7 +124,13 @@ private fun WelcomeScreen() {
 @Composable
 private fun PlayerScreen(request: PlaybackRequest) {
     val context = LocalContext.current
+    val activity = context as? Activity
     var playbackError by remember(request.url) { mutableStateOf<String?>(null) }
+    var fullscreen by remember(request.url) { mutableStateOf(false) }
+    var speed by remember(request.url) { mutableStateOf(1f) }
+    var brightness by remember(request.url) { mutableStateOf(0.65f) }
+    var volume by remember(request.url) { mutableStateOf(0.65f) }
+    val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
     val player = remember(request.url, request.headersJson) {
         val headers = try {
@@ -127,7 +142,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     val value = json.optString(key)
                     if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                         !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) {
+                        value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) {
                         put(key, value)
                     }
                 }
@@ -206,29 +221,99 @@ private fun PlayerScreen(request: PlaybackRequest) {
 
     DisposableEffect(player) { onDispose { player.release() } }
 
+    DisposableEffect(fullscreen) {
+        val window = activity?.window
+        if (fullscreen) {
+            @Suppress("DEPRECATION")
+            window?.decorView?.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window?.decorView?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+        onDispose {
+            @Suppress("DEPRECATION")
+            window?.decorView?.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().background(Color(0xFF08090D)),
         verticalArrangement = Arrangement.Top
     ) {
-        Text(
-            text = request.title,
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)
-        )
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    this.player = player
-                    useController = true
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+        if (!fullscreen) {
+            Text(
+                text = request.title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)
+            )
+        }
+        Box(
+            modifier = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        this.player = player
+                        useController = true
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    }
+                },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Button(onClick = {
+                        fullscreen = !fullscreen
+                        if (fullscreen) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        else activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }) { Text(if (fullscreen) "تصغير" else "ملء الشاشة") }
+                    Button(onClick = {
+                        activity?.requestedOrientation = if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }) { Text("⟳ تدوير") }
+                    Button(onClick = {
+                        val next = (speeds.indexOf(speed).let { if (it < 0) 1 else it } + 1) % speeds.size
+                        speed = speeds[next]
+                        player.setPlaybackSpeed(speed)
+                    }) { Text("${speed}×") }
                 }
-            },
-            update = { it.player = player },
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        )
-        playbackError?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Button(onClick = {
+                        brightness = (brightness - 0.1f).coerceAtLeast(0.05f)
+                        activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
+                    }) { Text("إضاءة −") }
+                    Button(onClick = {
+                        brightness = (brightness + 0.1f).coerceAtMost(1f)
+                        activity?.window?.attributes = activity.window.attributes.apply { screenBrightness = brightness }
+                    }) { Text("إضاءة +") }
+                    Button(onClick = {
+                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
+                        volume = (volume - 0.1f).coerceAtLeast(0f)
+                    }) { Text("صوت −") }
+                    Button(onClick = {
+                        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                        volume = (volume + 0.1f).coerceAtMost(1f)
+                    }) { Text("صوت +") }
+                }
+            }
+        }
+        if (!fullscreen) playbackError?.let {
             Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(16.dp))
         }
     }
