@@ -12,6 +12,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -377,15 +378,17 @@ private fun PlayerScreen(request: PlaybackRequest) {
             }
 
             // Fullscreen also rotates the device; a separate rotate button is unnecessary.
-            Row(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MiniControl(if (fullscreen) "تصغير" else "⛶ ملء الشاشة") {
-                    fullscreen = !fullscreen
-                    activity?.requestedOrientation =
-                        if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (!locked) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MiniControl(if (fullscreen) "تصغير" else "⛶ ملء الشاشة") {
+                        fullscreen = !fullscreen
+                        activity?.requestedOrientation =
+                            if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
                 }
             }
         }
@@ -400,11 +403,12 @@ private fun PlayerScreen(request: PlaybackRequest) {
 private fun MiniControl(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .background(Color(0xCC171923), RoundedCornerShape(8.dp))
+            .background(Color(0xE61A2030), RoundedCornerShape(50))
+            .border(1.dp, Color(0xFF3A4560), RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
