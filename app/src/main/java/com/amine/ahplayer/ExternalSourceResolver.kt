@@ -42,6 +42,14 @@ internal object ExternalSourceResolver {
             uri.path.equals("/get_video", ignoreCase = true)
     }
 
+    // Include current provider aliases (swhoi/swdyu and vidhide mirrors),
+    // not only hostnames containing the words "streamwish" or "vidhide".
+    fun isStreamWishOrVidHidePage(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        return isStreamWishHost(host) || isVidHideHost(host)
+    }
+
     fun resolveStreamTapeMedia(input: String, referer: String): Result {
         val uri = safeHttps(input)
         if (!isStreamTapeHost(uri.host.lowercase(Locale.ROOT)) ||
@@ -59,8 +67,19 @@ internal object ExternalSourceResolver {
         if (response.code !in 200..299) {
             throw IllegalStateException("رفض Streamtape رابط الفيديو (HTTP ${response.code})")
         }
+        val finalUri = safeHttps(response.finalUrl)
+        val finalHost = finalUri.host.lowercase(Locale.ROOT)
+        val mediaType = response.contentType.lowercase(Locale.ROOT)
+        val isMediaType = mediaType.startsWith("video/") ||
+            mediaType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+        val leftProvider = !isStreamTapeHost(finalHost)
+        // A 200 response from /get_video on streamtape.com can still be an HTML
+        // challenge/error page. Never hand that provider page to Media3 as a file.
+        if (!isMediaType && !leftProvider) {
+            throw IllegalStateException("Streamtape لم يُحوّل طلب get_video إلى ملف فيديو (Content-Type: ${mediaType.ifBlank { "unknown" }})")
+        }
         return Result(
-            response.finalUrl,
+            finalUri.toString(),
             mapOf("User-Agent" to USER_AGENT, "Referer" to safeReferer)
         )
     }
@@ -304,6 +323,9 @@ internal object ExternalSourceResolver {
                     target.toString(),
                     mapOf("User-Agent" to USER_AGENT, "Referer" to "$origin/", "Origin" to origin)
                 )
+            }
+            if (isStreamTapeMediaUrl(target.toString())) {
+                return resolveStreamTapeMedia(target.toString(), "$origin/")
             }
         }
         throw IllegalStateException("لم يُعثر على رابط فيديو مباشر في صفحة $host")
