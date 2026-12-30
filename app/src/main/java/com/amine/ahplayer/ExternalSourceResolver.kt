@@ -19,7 +19,7 @@ internal object ExternalSourceResolver {
     private const val GOFILE_WT_SALT = "12af056dacea0b"
     private const val GOFILE_LANGUAGE = "en-US"
     private const val GOFILE_WT_WINDOW_SECONDS = 14_400L
-    private const val GOFILE_TOKEN_TTL_MS = 45 * 60 * 1000L
+    private const val GOFILE_TOKEN_TTL_MS = 24 * 60 * 60 * 1000L
     private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
     private const val TIMEOUT_MS = 15_000
 
@@ -127,7 +127,7 @@ internal object ExternalSourceResolver {
         // previous bucket once in case the device clock crossed a bucket boundary.
         for (windowOffset in listOf(0, -1)) {
             var response = request(
-                "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&sortField=createTime&sortDirection=-1",
+                "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&maxdepth=4&sortField=createTime&sortDirection=-1",
                 "GET",
                 goFileHeaders(token, windowOffset)
             )
@@ -430,8 +430,7 @@ internal object ExternalSourceResolver {
                 }
                 val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
                 val mediaResponse = isPublicMediaUrl(current) ||
-                    contentType.startsWith("video/") ||
-                    contentType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+                    PlaybackSupport.isMediaResponse(contentType, current.host, previousHost)
                 // Do not read video bytes into the bounded HTML parser (large MP4s
                 // otherwise fail with "page exceeds size limit" before Media3 sees them).
                 val stream = if (code in 200..299 && !mediaResponse) connection.inputStream
