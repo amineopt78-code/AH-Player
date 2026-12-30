@@ -1,4 +1,5 @@
 name: Android APK
+# Build and unit-test the current player patch.
 on:
   push:
     branches: [main, feature/gofile-streamwish-vidhide]
