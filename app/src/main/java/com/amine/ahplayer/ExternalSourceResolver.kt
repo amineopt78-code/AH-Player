@@ -1,6 +1,7 @@
 package com.amine.ahplayer
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -351,16 +352,16 @@ internal object ExternalSourceResolver {
             throw IllegalStateException("رفض FireStream طلب حل الفيديو (HTTP ${apiResponse.code})")
         }
         val payload = runCatching { JSONObject(apiResponse.body) }.getOrNull()
-        val signedUrl = sequenceOf(
-            payload?.optString("signedVideoUrl").orEmpty(),
-            payload?.optJSONObject("result")?.optString("signedVideoUrl").orEmpty(),
-            payload?.optJSONObject("data")?.optString("signedVideoUrl").orEmpty()
-        ).firstOrNull { it.startsWith("https://", true) }.orEmpty()
+        val signedUrl = payload?.let(::extractSignedVideoUrl).orEmpty()
         if (signedUrl.isBlank()) {
             val reason = payload?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: payload?.optString("error")?.takeIf { it.isNotBlank() }
-                ?: "لم يُرجع الخادم رابط فيديو صالحاً"
-            throw IllegalStateException("تعذر حل فيديو FireStream: $reason")
+                ?: "استجابة FireStream لا تحتوي signedVideoUrl"
+            val fields = payload?.keys()?.asSequence()?.toList()?.joinToString().orEmpty()
+            val status = payload?.optString("status").orEmpty()
+            throw IllegalStateException(
+                "تعذر حل فيديو FireStream: $reason (HTTP ${apiResponse.code}, status=${status.ifBlank { "?" }}, fields=${fields.ifBlank { "غير JSON أو فارغة" }})"
+            )
         }
         val mediaUri = safeHttps(signedUrl)
         return Result(mediaUri.toString(), mapOf(
@@ -368,6 +369,32 @@ internal object ExternalSourceResolver {
             "Referer" to embedUrl,
             "Origin" to "https://firestream.to"
         ))
+    }
+
+    /** Find signedVideoUrl even when the provider nests its payload several levels deep. */
+    internal fun extractSignedVideoUrl(value: Any?): String? {
+        return when (value) {
+            is JSONObject -> {
+                val direct = value.optString("signedVideoUrl").takeIf { it.startsWith("https://", true) }
+                direct ?: run {
+                    val keys = value.keys()
+                    var found: String? = null
+                    while (keys.hasNext() && found == null) {
+                        found = extractSignedVideoUrl(value.opt(keys.next()))
+                    }
+                    found
+                }
+            }
+            is JSONArray -> {
+                var found: String? = null
+                for (index in 0 until value.length()) {
+                    if (found != null) break
+                    found = extractSignedVideoUrl(value.opt(index))
+                }
+                found
+            }
+            else -> null
+        }
     }
 
     private fun resolveStreamPage(page: URI): Result {
