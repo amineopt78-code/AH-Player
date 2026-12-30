@@ -97,7 +97,7 @@ internal object ExternalSourceResolver {
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         // GoFile is resolved through its guest API first; MainActivity falls back
         // to Chromium only if the API is unavailable for this share.
-        // FireStream exposes signed media only after its player scripts run.
+        // FireStream is resolved directly through its page-token API.
         return isStreamWishHost(host) || isVidHideHost(host)
     }
 
@@ -110,6 +110,7 @@ internal object ExternalSourceResolver {
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
             isStreamTapeHost(host) -> resolveStreamTape(uri)
             isStreamWishHost(host) || isVidHideHost(host) -> resolveStreamPage(uri)
+            isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")) -> resolveFireStream(uri)
             else -> Result(uri.toString())
         }
     }
