@@ -174,6 +174,7 @@ internal object ExternalSourceResolver {
     private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
         var current = safeHttps(url)
         val visited = HashSet<String>()
+        var previousHost = current.host
         repeat(6) { hop ->
             if (!visited.add(current.toString())) throw IllegalStateException("اكتُشفت حلقة تحويل في رابط المصدر")
             val connection = current.toURL().openConnection() as HttpURLConnection
@@ -184,9 +185,7 @@ internal object ExternalSourceResolver {
                 connection.readTimeout = 30_000
                 connection.setRequestProperty("User-Agent", USER_AGENT)
                 connection.setRequestProperty("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
-                val crossHost = hop > 0 && visited.dropLast(1).lastOrNull()?.let {
-                    runCatching { URI(it).host.equals(current.host, true) }.getOrDefault(false)
-                } == false
+                val crossHost = !previousHost.equals(current.host, true)
                 headers.forEach { (name, value) ->
                     // Never forward credentials/cookies to a different CDN host.
                     if (!crossHost || !name.equals("Authorization", true) && !name.equals("Cookie", true)) {
@@ -207,6 +206,7 @@ internal object ExternalSourceResolver {
                         throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف غير موثوق")
                     }
                     if (hop == 5) throw IllegalStateException("تجاوز المصدر عدد التحويلات المسموح")
+                    previousHost = oldHost
                     current = next
                     return@repeat
                 }
