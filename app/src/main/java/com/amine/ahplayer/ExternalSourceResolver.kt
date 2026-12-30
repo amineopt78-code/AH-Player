@@ -16,7 +16,9 @@ internal object ExternalSourceResolver {
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-    private const val GOFILE_WEBSITE_TOKEN = "4fd6sg89d7s6"
+    private const val GOFILE_WT_SALT = "12af056dacea0b"
+    private const val GOFILE_LANGUAGE = "en-US"
+    private const val GOFILE_WT_WINDOW_SECONDS = 14_400L
     private const val GOFILE_TOKEN_TTL_MS = 45 * 60 * 1000L
     private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
     private const val TIMEOUT_MS = 15_000
@@ -32,7 +34,7 @@ internal object ExternalSourceResolver {
         // store*.gofile.io and must pass through to Media3 unchanged.
         val goFileSharePage = host == "gofile.io" &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
-        val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+/?$"))
+        val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+(?:/[^/]+)?/?$"))
         return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
@@ -71,11 +73,11 @@ internal object ExternalSourceResolver {
         val finalHost = finalUri.host.lowercase(Locale.ROOT)
         val mediaType = response.contentType.lowercase(Locale.ROOT)
         val isMediaType = mediaType.startsWith("video/") ||
-            mediaType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
-        val leftProvider = !isStreamTapeHost(finalHost)
-        // A 200 response from /get_video on streamtape.com can still be an HTML
-        // challenge/error page. Never hand that provider page to Media3 as a file.
-        if (!isMediaType && !leftProvider) {
+            mediaType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml") ||
+            mediaType == "application/octet-stream"
+        // Require a media response even after a cross-host redirect: a CDN redirect
+        // alone does not prove that the final resource is playable video.
+        if (!isMediaType) {
             throw IllegalStateException("Streamtape لم يُحوّل طلب get_video إلى ملف فيديو (Content-Type: ${mediaType.ifBlank { "unknown" }})")
         }
         return Result(
@@ -84,16 +86,19 @@ internal object ExternalSourceResolver {
         )
     }
 
+    fun isGoFileSharePage(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        return isHost(uri.host?.lowercase(Locale.ROOT).orEmpty(), "gofile.io") &&
+            uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
+    }
+
     fun requiresBrowser(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-        val goFileSharePage = isHost(host, "gofile.io") &&
-            uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
-        // Public GoFile shares use the normal browser preview flow.
-        // The /contents listing API is Premium-only; a guest token cannot access it.
+        // GoFile is resolved through its guest API first; MainActivity falls back
+        // to Chromium only if the API is unavailable for this share.
         // FireStream exposes signed media only after its player scripts run.
-        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host) ||
-            isFireStreamHost(host)
+        return isStreamWishHost(host) || isVidHideHost(host) || isFireStreamHost(host)
     }
 
     fun resolve(input: String, context: Context? = null): Result {
@@ -115,40 +120,64 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط GoFile غير صالح")
         }
         val contentId = page.path.trimEnd('/').substringAfterLast('/')
-        // Reuse the account token instead of creating a new GoFile account on every play.
-        // Refresh once when GoFile invalidates an expired token.
         var token = getGoFileToken(context)
-        var headers = goFileHeaders(token)
-        var content = request(
-            "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
-            "GET",
-            headers
-        )
-        if (content.code == 401 || content.code == 403) {
-            token = getGoFileToken(context, forceRefresh = true)
-            headers = goFileHeaders(token)
-            content = request(
-                "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
+        var lastFailure = "استجابة غير معروفة"
+
+        // GoFile rotates its website-token input every four hours. Retry the
+        // previous bucket once in case the device clock crossed a bucket boundary.
+        for (windowOffset in listOf(0, -1)) {
+            var response = request(
+                "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&sortField=createTime&sortDirection=-1",
                 "GET",
-                headers
+                goFileHeaders(token, windowOffset)
             )
+            var payload = runCatching { JSONObject(response.body) }.getOrNull()
+            var status = payload?.optString("status").orEmpty()
+
+            if (response.code == 401 || response.code == 403 || status == "error-token") {
+                token = getGoFileToken(context, forceRefresh = true)
+                response = request(
+                    "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&sortField=createTime&sortDirection=-1",
+                    "GET",
+                    goFileHeaders(token, windowOffset)
+                )
+                payload = runCatching { JSONObject(response.body) }.getOrNull()
+                status = payload?.optString("status").orEmpty()
+            }
+
+            if (response.code in 200..299 && status == "ok") {
+                val data = payload?.optJSONObject("data")
+                    ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
+                val files = ArrayList<Pair<String, String>>()
+                val rootName = data.optString("name")
+                val rootLink = data.optString("link")
+                if (rootLink.startsWith("https://") &&
+                    rootName.lowercase(Locale.ROOT).matches(Regex(".*\\.(mp4|mkv|webm|m4v|mov|avi)$"))) {
+                    files.add(rootName to rootLink)
+                }
+                collectGoFileLinks(data.optJSONObject("children"), files, 0)
+                if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
+                val selected = files.maxByOrNull { qualityScore(it.first) }!!
+                return Result(
+                    selected.second,
+                    mapOf(
+                        "Cookie" to "accountToken=$token",
+                        "Authorization" to "Bearer $token",
+                        "Referer" to "https://gofile.io/",
+                        "Origin" to "https://gofile.io",
+                        "User-Agent" to USER_AGENT
+                    )
+                )
+            }
+
+            lastFailure = when {
+                status.isNotBlank() -> status
+                response.code != 0 -> "HTTP ${response.code}"
+                else -> "استجابة GoFile غير صالحة"
+            }
+            if (status != "error-notPremium" && response.code !in 401..403) break
         }
-        if (content.code !in 200..299) throw IllegalStateException("تعذر قراءة ملفات GoFile (HTTP " + content.code + ")")
-        val data = JSONObject(content.body).optJSONObject("data")
-            ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
-        val files = ArrayList<Pair<String, String>>()
-        collectGoFileLinks(data.optJSONObject("children"), files, 0)
-        if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
-        val selected = files.maxByOrNull { qualityScore(it.first) }!!
-        return Result(
-            selected.second,
-            mapOf(
-                "Cookie" to "accountToken=$token",
-                "Authorization" to "Bearer $token",
-                "Referer" to "https://gofile.io/",
-                "User-Agent" to USER_AGENT
-            )
-        )
+        throw IllegalStateException("تعذر قراءة ملفات GoFile: $lastFailure")
     }
 
     private fun getGoFileToken(context: Context?, forceRefresh: Boolean = false): String {
@@ -183,12 +212,21 @@ internal object ExternalSourceResolver {
             val account = request(
                 "https://api.gofile.io/accounts",
                 "POST",
-                mapOf("X-Website-Token" to GOFILE_WEBSITE_TOKEN, "Accept" to "application/json")
+                mapOf(
+                    "Accept" to "application/json",
+                    "X-BL" to GOFILE_LANGUAGE,
+                    "Origin" to "https://gofile.io",
+                    "Referer" to "https://gofile.io/"
+                )
             )
-            if (account.code !in 200..299) {
-                throw IllegalStateException("تعذر إنشاء جلسة GoFile (HTTP " + account.code + ")")
+            val accountPayload = runCatching { JSONObject(account.body) }.getOrNull()
+            if (account.code !in 200..299 || accountPayload?.optString("status") != "ok") {
+                throw IllegalStateException(
+                    "تعذر إنشاء جلسة GoFile: " +
+                        (accountPayload?.optString("status")?.takeIf { it.isNotBlank() } ?: "HTTP ${account.code}")
+                )
             }
-            val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
+            val token = accountPayload.optJSONObject("data")?.optString("token").orEmpty()
             if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
             val expiresAt = System.currentTimeMillis() + GOFILE_TOKEN_TTL_MS
             cachedGoFileToken = token
@@ -198,11 +236,20 @@ internal object ExternalSourceResolver {
         }
     }
 
-    private fun goFileHeaders(token: String): Map<String, String> = mapOf(
-        "Authorization" to "Bearer $token",
-        "X-Website-Token" to GOFILE_WEBSITE_TOKEN,
-        "User-Agent" to USER_AGENT
-    )
+    private fun goFileHeaders(token: String, windowOffset: Int = 0): Map<String, String> {
+        val window = System.currentTimeMillis() / 1000L / GOFILE_WT_WINDOW_SECONDS + windowOffset
+        return mapOf(
+            "Authorization" to "Bearer $token",
+            "X-Website-Token" to PlaybackSupport.generateGoFileWebsiteToken(
+                token, window, USER_AGENT, GOFILE_LANGUAGE, GOFILE_WT_SALT
+            ),
+            "X-BL" to GOFILE_LANGUAGE,
+            "User-Agent" to USER_AGENT,
+            "Accept" to "*/*",
+            "Origin" to "https://gofile.io",
+            "Referer" to "https://gofile.io/"
+        )
+    }
 
     private fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
         if (children == null || depth > 3) return
@@ -249,9 +296,12 @@ internal object ExternalSourceResolver {
         if (mediaResponse.code !in 200..299) {
             throw IllegalStateException("رفض Streamtape رابط الفيديو (HTTP ${mediaResponse.code})")
         }
-        if (mediaResponse.finalUrl == mediaUrl && !mediaResponse.contentType.startsWith("video/") &&
-            !mediaResponse.contentType.contains("octet-stream")) {
-            throw IllegalStateException("لم يحوّل Streamtape رابط الفيديو إلى ملف قابل للتشغيل")
+        val mediaType = mediaResponse.contentType.lowercase(Locale.ROOT)
+        val playableType = mediaType.startsWith("video/") ||
+            mediaType == "application/octet-stream" ||
+            mediaType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+        if (!playableType) {
+            throw IllegalStateException("Streamtape أعاد استجابة غير قابلة للتشغيل (Content-Type: ${mediaType.ifBlank { "unknown" }})")
         }
         return Result(
             mediaResponse.finalUrl,
