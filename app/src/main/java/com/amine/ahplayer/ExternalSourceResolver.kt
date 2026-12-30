@@ -68,7 +68,11 @@ internal object ExternalSourceResolver {
     fun requiresBrowser(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-        return isStreamWishHost(host) || isVidHideHost(host)
+        val goFileSharePage = isHost(host, "gofile.io") &&
+            uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
+        // Public GoFile shares use the normal browser preview flow.
+        // The /contents listing API is Premium-only; a guest token cannot access it.
+        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
     fun resolve(input: String, context: Context? = null): Result {
