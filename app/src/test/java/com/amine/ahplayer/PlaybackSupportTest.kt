@@ -15,7 +15,33 @@ class PlaybackSupportTest {
     }
     @Test fun capturedBrowserHeadersAreForwardedWithoutRange() {
         val headers = PlaybackSupport.mediaHeaders(mapOf("referer" to "https://frame.example/", "Range" to "bytes=0-", "User-Agent" to "wv"), "fallback", "https://page.example", "a=1")
-        assertEquals(mapOf("Referer" to "https://frame.example/", "User-Agent" to "wv", "Cookie" to "a=1"), headers)
+        assertEquals(mapOf(
+            "referer" to "https://frame.example/",
+            "User-Agent" to "wv",
+            "Origin" to "https://page.example",
+            "Cookie" to "a=1"
+        ), headers)
+    }
+    @Test fun providerAuthorizationAndCookiesArePreservedButBrowserOnlyHeadersAreDropped() {
+        val headers = PlaybackSupport.mediaHeaders(
+            mapOf(
+                "Authorization" to "Bearer signed-token",
+                "Cookie" to "session=abc",
+                "X-Requested-With" to "XMLHttpRequest",
+                "Sec-Fetch-Site" to "cross-site",
+                "Host" to "cdn.example",
+                "Range" to "bytes=0-"
+            ),
+            "fallback",
+            "https://page.example",
+            "stale=old"
+        )
+        assertEquals("Bearer signed-token", headers["Authorization"])
+        assertEquals("session=abc", headers["Cookie"])
+        assertEquals("XMLHttpRequest", headers["X-Requested-With"])
+        assertNull(headers["Sec-Fetch-Site"])
+        assertNull(headers["Host"])
+        assertNull(headers["Range"])
     }
     @Test fun fallbackRefererAndOriginDescribeTheFinalPage() {
         val headers = PlaybackSupport.mediaHeaders(null, "ua", "https://mirror.example", "")
