@@ -121,7 +121,8 @@ internal object ExternalSourceResolver {
         // request() already validates that cross-host redirects are HTTPS and point
         // to a public media path; return that URL instead of trying to parse video bytes as HTML.
         if (isPublicMediaUrl(finalPage) || response.contentType.startsWith("video/") ||
-            response.contentType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")) {
+            response.contentType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml") ||
+            (response.contentType == "application/octet-stream" && !finalPage.host.equals(page.host, true))) {
             return Result(
                 finalPage.toString(),
                 mapOf(
@@ -201,7 +202,8 @@ internal object ExternalSourceResolver {
                     val newHost = next.host.lowercase(Locale.ROOT)
                     val sameProvider = (isStreamWishHost(oldHost) && isStreamWishHost(newHost)) ||
                         (isVidHideHost(oldHost) && isVidHideHost(newHost))
-                    val publicMediaCdn = newHost != oldHost && isPublicMediaUrl(next)
+                    // Signed CDN URLs are often extensionless; verify the response before playback.
+                    val publicMediaCdn = newHost != oldHost && isSafeExternalHost(next)
                     if (newHost != oldHost && !sameProvider && !publicMediaCdn) {
                         throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف غير موثوق")
                     }
@@ -299,6 +301,20 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط HTTPS غير صالح")
         }
         return uri
+    }
+
+    private fun isSafeExternalHost(uri: URI): Boolean {
+        if (!uri.scheme.equals("https", true) || uri.userInfo != null) return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (host.isBlank() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+        if (host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}"""))) {
+            val octets = host.split('.').mapNotNull { it.toIntOrNull() }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+            val a = octets[0]; val b = octets[1]
+            if (a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) || (a == 192 && b == 168) || a >= 224) return false
+        }
+        return true
     }
 
     private fun isPublicMediaUrl(uri: URI): Boolean {
