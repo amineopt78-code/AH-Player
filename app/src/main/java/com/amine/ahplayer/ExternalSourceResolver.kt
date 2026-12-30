@@ -45,7 +45,12 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط GoFile غير صالح")
         }
         val contentId = page.path.trimEnd('/').substringAfterLast('/')
-        val account = request("https://api.gofile.io/accounts", "POST", emptyMap())
+        // GoFile requires the website token on account creation as well as content lookup.
+        val account = request(
+            "https://api.gofile.io/accounts",
+            "POST",
+            mapOf("X-Website-Token" to GOFILE_WEBSITE_TOKEN, "Accept" to "application/json")
+        )
         if (account.code !in 200..299) throw IllegalStateException("تعذر إنشاء جلسة GoFile (HTTP " + account.code + ")")
         val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
         if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
@@ -117,7 +122,7 @@ internal object ExternalSourceResolver {
             .replace("\\u0026", "&")
             .replace("&amp;", "&")
         val candidates = LinkedHashSet<String>()
-        val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file|src)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         val priority = listOf("hls4", "hls2", "hls3", "hls", "file")
         val found = keyPattern.findAll(combined).map {
             it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2]
