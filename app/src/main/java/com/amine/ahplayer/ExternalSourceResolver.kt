@@ -1,0 +1,238 @@
+package com.amine.ahplayer
+
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.regex.Pattern
+
+/** Resolves the external hosts used by the AnimeHub server list. */
+internal object ExternalSourceResolver {
+    data class Result(val url: String, val headers: Map<String, String> = emptyMap())
+
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    private const val GOFILE_WEBSITE_TOKEN = "4fd6sg89d7s6"
+    private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
+    private const val TIMEOUT_MS = 15_000
+
+    fun supports(input: String): Boolean {
+        val host = runCatching { URI(input).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+        return isHost(host, "gofile.io") || isHost(host, "streamwish.fun") || isHost(host, "vidhidepro.com")
+    }
+
+    fun resolve(input: String): Result {
+        val uri = safeHttps(input)
+        val host = uri.host.lowercase(Locale.ROOT)
+        return when {
+            isHost(host, "gofile.io") -> resolveGoFile(uri)
+            isHost(host, "streamwish.fun") || isHost(host, "vidhidepro.com") -> resolveStreamPage(uri)
+            else -> Result(uri.toString())
+        }
+    }
+
+    private fun resolveGoFile(page: URI): Result {
+        if (!isHost(page.host.lowercase(Locale.ROOT), "gofile.io") ||
+            !page.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))) {
+            throw IllegalArgumentException("رابط GoFile غير صالح")
+        }
+        val contentId = page.path.trimEnd('/').substringAfterLast('/')
+        val account = request("https://api.gofile.io/accounts", "POST", emptyMap())
+        if (account.code !in 200..299) throw IllegalStateException("تعذر إنشاء جلسة GoFile (HTTP " + account.code + ")")
+        val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
+        if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
+
+        val headers = mapOf(
+            "Authorization" to "Bearer $token",
+            "X-Website-Token" to GOFILE_WEBSITE_TOKEN,
+            "User-Agent" to USER_AGENT
+        )
+        val content = request(
+            "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
+            "GET",
+            headers
+        )
+        if (content.code !in 200..299) throw IllegalStateException("تعذر قراءة ملفات GoFile (HTTP " + content.code + ")")
+        val data = JSONObject(content.body).optJSONObject("data")
+            ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
+        val files = ArrayList<Pair<String, String>>()
+        collectGoFileLinks(data.optJSONObject("children"), files, 0)
+        if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
+        val selected = files.maxByOrNull { qualityScore(it.first) }!!
+        return Result(
+            selected.second,
+            mapOf(
+                "Cookie" to "accountToken=$token",
+                "Referer" to "https://gofile.io/",
+                "User-Agent" to USER_AGENT
+            )
+        )
+    }
+
+    private fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
+        if (children == null || depth > 3) return
+        val keys = children.keys()
+        while (keys.hasNext()) {
+            val item = children.optJSONObject(keys.next()) ?: continue
+            val name = item.optString("name")
+            val link = item.optString("link")
+            val lower = name.lowercase(Locale.ROOT)
+            if (link.startsWith("https://") &&
+                lower.matches(Regex(".*\\.(mp4|mkv|webm|m4v|mov|avi)$")) &&
+                !lower.endsWith(".zip") && !lower.endsWith(".rar") && !lower.endsWith(".7z")) {
+                out.add(name to link)
+            }
+            collectGoFileLinks(item.optJSONObject("children"), out, depth + 1)
+        }
+    }
+
+    private fun resolveStreamPage(page: URI): Result {
+        val host = page.host.lowercase(Locale.ROOT)
+        if (!isHost(host, "streamwish.fun") && !isHost(host, "vidhidepro.com")) {
+            throw IllegalArgumentException("نطاق مشغل الفيديو غير مدعوم")
+        }
+        val origin = page.scheme + "://" + page.host
+        val response = request(
+            page.toString(),
+            "GET",
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$origin/")
+        )
+        if (response.code == 403 || response.code == 503) {
+            throw IllegalStateException("$host يرفض الطلب أو يعرض تحدي حماية (HTTP " + response.code + ")")
+        }
+        if (response.code !in 200..299) throw IllegalStateException("تعذر فتح صفحة $host (HTTP " + response.code + ")")
+
+        val combined = unpackPackedScripts(response.body)
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("&amp;", "&")
+        val candidates = LinkedHashSet<String>()
+        val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val priority = listOf("hls4", "hls2", "hls3", "hls", "file")
+        val found = keyPattern.findAll(combined).map {
+            it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2]
+        }.toList()
+        for (key in priority) found.firstOrNull { it.first == key }?.second?.let { candidates.add(it) }
+        Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+            .findAll(combined).forEach { candidates.add(it.value) }
+
+        for (raw in candidates) {
+            val clean = decodeJsValue(raw)
+            val target = runCatching {
+                val absolute = if (clean.startsWith("//")) "https:$clean"
+                    else URI(origin + "/").resolve(clean).toString()
+                safeHttps(absolute)
+            }.getOrNull() ?: continue
+            val path = target.path.lowercase(Locale.ROOT)
+            if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
+                return Result(
+                    target.toString(),
+                    mapOf("User-Agent" to USER_AGENT, "Referer" to "$origin/", "Origin" to origin)
+                )
+            }
+        }
+        throw IllegalStateException("لم يُعثر على رابط فيديو مباشر في صفحة $host")
+    }
+
+    private data class HttpReply(val code: Int, val body: String)
+
+    private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = method
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            val code = connection.responseCode
+            if (code in 300..399) throw IllegalStateException("أعاد المصدر تحويلاً غير متوقع (HTTP " + code + ")")
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = if (stream == null) "" else stream.use { readLimited(it) }
+            return HttpReply(code, body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun readLimited(input: java.io.InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (output.size() + count > MAX_PAGE_BYTES) throw IllegalStateException("صفحة المصدر أكبر من الحد المسموح")
+            output.write(buffer, 0, count)
+        }
+        return output.toString(StandardCharsets.UTF_8.name())
+    }
+
+    /** Decode common Dean Edwards P.A.C.K.E.R. blocks used by StreamWish/VidHide. */
+    private fun unpackPackedScripts(html: String): String {
+        val pattern = Regex(
+            """(?s)eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*[rd]\s*\)\s*\{.*?\}\s*\(\s*'((?:\\.|[^'])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\.|[^'])*)'\s*\.split\s*\(\s*'\|'\s*\)"""
+        )
+        val output = StringBuilder(html)
+        for (match in pattern.findAll(html).take(8)) {
+            val payload = decodeJsValue(match.groupValues[1])
+            val radix = match.groupValues[2].toIntOrNull() ?: continue
+            val count = (match.groupValues[3].toIntOrNull() ?: continue).coerceIn(0, 20_000)
+            val dictionary = decodeJsValue(match.groupValues[4]).split('|')
+            if (radix !in 2..62 || dictionary.isEmpty()) continue
+            var unpacked = payload
+            for (index in count - 1 downTo 0) {
+                val word = dictionary.getOrNull(index).orEmpty()
+                if (word.isEmpty()) continue
+                val token = radixToken(index, radix)
+                unpacked = unpacked.replace(Regex("\\b" + Pattern.quote(token) + "\\b"), word)
+            }
+            output.append('\n').append(unpacked)
+        }
+        return output.toString()
+    }
+
+    private fun radixToken(value: Int, radix: Int): String {
+        val alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        if (radix <= 36) return value.toString(radix)
+        var number = value
+        var result = ""
+        do {
+            result = alphabet[number % radix] + result
+            number /= radix
+        } while (number > 0)
+        return result
+    }
+
+    private fun decodeJsValue(value: String): String = value
+        .replace("\\\\/", "/")
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("\\u003d", "=")
+        .replace("\\u003a", ":")
+        .replace("\\x2f", "/")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .trim()
+
+    private fun qualityScore(name: String): Int {
+        val match = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(name)
+        return match?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    }
+
+    private fun safeHttps(value: String): URI {
+        val uri = URI(value.trim())
+        if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank() ||
+            uri.userInfo != null || uri.host.equals("localhost", true)) {
+            throw IllegalArgumentException("رابط HTTPS غير صالح")
+        }
+        return uri
+    }
+
+    private fun isHost(host: String, domain: String): Boolean =
+        host == domain || host.endsWith(".$domain")
+}
