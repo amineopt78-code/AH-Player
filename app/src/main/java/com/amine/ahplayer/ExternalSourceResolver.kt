@@ -16,8 +16,13 @@ internal object ExternalSourceResolver {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     private const val GOFILE_WEBSITE_TOKEN = "4fd6sg89d7s6"
+    private const val GOFILE_TOKEN_TTL_MS = 45 * 60 * 1000L
     private const val MAX_PAGE_BYTES = 2 * 1024 * 1024
     private const val TIMEOUT_MS = 15_000
+
+    @Volatile private var cachedGoFileToken: String? = null
+    @Volatile private var goFileTokenExpiresAt: Long = 0L
+    private val goFileTokenLock = Any()
 
     fun supports(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
@@ -84,26 +89,24 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط GoFile غير صالح")
         }
         val contentId = page.path.trimEnd('/').substringAfterLast('/')
-        // GoFile requires the website token on account creation as well as content lookup.
-        val account = request(
-            "https://api.gofile.io/accounts",
-            "POST",
-            mapOf("X-Website-Token" to GOFILE_WEBSITE_TOKEN, "Accept" to "application/json")
-        )
-        if (account.code !in 200..299) throw IllegalStateException("تعذر إنشاء جلسة GoFile (HTTP " + account.code + ")")
-        val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
-        if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
-
-        val headers = mapOf(
-            "Authorization" to "Bearer $token",
-            "X-Website-Token" to GOFILE_WEBSITE_TOKEN,
-            "User-Agent" to USER_AGENT
-        )
-        val content = request(
+        // Reuse the account token instead of creating a new GoFile account on every play.
+        // Refresh once when GoFile invalidates an expired token.
+        var token = getGoFileToken()
+        var headers = goFileHeaders(token)
+        var content = request(
             "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
             "GET",
             headers
         )
+        if (content.code == 401 || content.code == 403) {
+            token = getGoFileToken(forceRefresh = true)
+            headers = goFileHeaders(token)
+            content = request(
+                "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
+                "GET",
+                headers
+            )
+        }
         if (content.code !in 200..299) throw IllegalStateException("تعذر قراءة ملفات GoFile (HTTP " + content.code + ")")
         val data = JSONObject(content.body).optJSONObject("data")
             ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
@@ -115,11 +118,44 @@ internal object ExternalSourceResolver {
             selected.second,
             mapOf(
                 "Cookie" to "accountToken=$token",
+                "Authorization" to "Bearer $token",
                 "Referer" to "https://gofile.io/",
                 "User-Agent" to USER_AGENT
             )
         )
     }
+
+    private fun getGoFileToken(forceRefresh: Boolean = false): String {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedGoFileToken?.takeIf { now < goFileTokenExpiresAt }?.let { return it }
+        }
+        return synchronized(goFileTokenLock) {
+            val lockedNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                cachedGoFileToken?.takeIf { lockedNow < goFileTokenExpiresAt }?.let { return@synchronized it }
+            }
+            val account = request(
+                "https://api.gofile.io/accounts",
+                "POST",
+                mapOf("X-Website-Token" to GOFILE_WEBSITE_TOKEN, "Accept" to "application/json")
+            )
+            if (account.code !in 200..299) {
+                throw IllegalStateException("تعذر إنشاء جلسة GoFile (HTTP " + account.code + ")")
+            }
+            val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
+            if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
+            cachedGoFileToken = token
+            goFileTokenExpiresAt = System.currentTimeMillis() + GOFILE_TOKEN_TTL_MS
+            token
+        }
+    }
+
+    private fun goFileHeaders(token: String): Map<String, String> = mapOf(
+        "Authorization" to "Bearer $token",
+        "X-Website-Token" to GOFILE_WEBSITE_TOKEN,
+        "User-Agent" to USER_AGENT
+    )
 
     private fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
         if (children == null || depth > 3) return
