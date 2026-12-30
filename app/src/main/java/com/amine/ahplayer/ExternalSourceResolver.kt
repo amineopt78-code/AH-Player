@@ -20,15 +20,20 @@ internal object ExternalSourceResolver {
     private const val TIMEOUT_MS = 15_000
 
     fun supports(input: String): Boolean {
-        val host = runCatching { URI(input).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
-        return isHost(host, "gofile.io") || isStreamWishHost(host) || isVidHideHost(host)
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        // Only GoFile share pages need API resolution. Direct download links use
+        // store*.gofile.io and must pass through to Media3 unchanged.
+        val goFileSharePage = host == "gofile.io" &&
+            uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
+        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
     fun resolve(input: String): Result {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            isHost(host, "gofile.io") -> resolveGoFile(uri)
+            host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri)
             isStreamWishHost(host) || isVidHideHost(host) -> resolveStreamPage(uri)
             else -> Result(uri.toString())
         }
