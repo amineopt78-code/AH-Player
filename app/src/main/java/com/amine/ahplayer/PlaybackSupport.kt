@@ -1,6 +1,7 @@
 package com.amine.ahplayer
 
 import java.net.URI
+import java.security.MessageDigest
 import java.util.Locale
 
 /** Pure playback helpers, kept free of Android types so they can be unit tested. */
@@ -10,6 +11,18 @@ internal object PlaybackSupport {
         "transfer-encoding", "upgrade", "proxy-authorization", "proxy-connection",
         "if-none-match", "if-modified-since", "priority", "dnt"
     )
+    fun generateGoFileWebsiteToken(
+        accountToken: String,
+        timeWindow: Long,
+        userAgent: String,
+        language: String,
+        salt: String
+    ): String {
+        val input = "$userAgent::$language::$accountToken::$timeWindow::$salt"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xff) }
+    }
+
     fun mergeHeaders(base: Map<String, String>, override: Map<String, String>): Map<String, String> {
         val merged = base.filterKeys { key -> override.keys.none { it.equals(key, true) } }
         return merged + override
