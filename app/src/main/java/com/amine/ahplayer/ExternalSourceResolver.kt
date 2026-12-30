@@ -26,7 +26,8 @@ internal object ExternalSourceResolver {
         // store*.gofile.io and must pass through to Media3 unchanged.
         val goFileSharePage = host == "gofile.io" &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
-        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host)
+        val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+/?$"))
+        return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
     fun requiresBrowser(input: String): Boolean {
@@ -40,6 +41,7 @@ internal object ExternalSourceResolver {
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri)
+            isStreamTapeHost(host) -> resolveStreamTape(uri)
             isStreamWishHost(host) || isVidHideHost(host) -> resolveStreamPage(uri)
             else -> Result(uri.toString())
         }
@@ -103,6 +105,44 @@ internal object ExternalSourceResolver {
             }
             collectGoFileLinks(item.optJSONObject("children"), out, depth + 1)
         }
+    }
+
+    private fun resolveStreamTape(page: URI): Result {
+        val host = page.host.lowercase(Locale.ROOT)
+        val origin = "https://$host"
+        val id = Regex("""/(?:e|v|f)/([A-Za-z0-9_-]+)""")
+            .find(page.path)?.groupValues?.get(1)
+            ?: throw IllegalArgumentException("رابط Streamtape لا يحتوي معرّف الفيديو")
+        val embedUrl = "$origin/e/$id/"
+        val pageResponse = request(
+            embedUrl,
+            "GET",
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$origin/")
+        )
+        if (pageResponse.code !in 200..299) {
+            throw IllegalStateException("تعذر فتح صفحة Streamtape (HTTP ${pageResponse.code})")
+        }
+        if (pageResponse.body.contains("Video not found", ignoreCase = true)) {
+            throw IllegalStateException("فيديو Streamtape غير موجود أو انتهت صلاحيته")
+        }
+        val mediaUrl = PlaybackSupport.buildStreamTapeMediaUrl(pageResponse.body, origin)
+            ?: throw IllegalStateException("تعذر استخراج رابط Streamtape من صفحة الفيديو")
+        val mediaResponse = request(
+            mediaUrl,
+            "GET",
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "*/*", "Referer" to embedUrl)
+        )
+        if (mediaResponse.code !in 200..299) {
+            throw IllegalStateException("رفض Streamtape رابط الفيديو (HTTP ${mediaResponse.code})")
+        }
+        if (mediaResponse.finalUrl == mediaUrl && !mediaResponse.contentType.startsWith("video/") &&
+            !mediaResponse.contentType.contains("octet-stream")) {
+            throw IllegalStateException("لم يحوّل Streamtape رابط الفيديو إلى ملف قابل للتشغيل")
+        }
+        return Result(
+            mediaResponse.finalUrl,
+            mapOf("User-Agent" to USER_AGENT, "Referer" to embedUrl)
+        )
     }
 
     private fun resolveStreamPage(page: URI): Result {
@@ -334,6 +374,9 @@ internal object ExternalSourceResolver {
         val path = uri.path.lowercase(Locale.ROOT)
         return path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".webm")
     }
+
+    private fun isStreamTapeHost(host: String): Boolean =
+        Regex("""(^|\\.)(streamtape\\.(com|to|net|xyz|cc)|strtape\\.cloud)$""", RegexOption.IGNORE_CASE).matches(host)
 
     private fun isStreamWishHost(host: String): Boolean =
         Regex("""(^|\.)(streamwish\.(fun|to|com|net|site|top|live|xyz|one)|swhoi\.com|swdyu\.com)$""", RegexOption.IGNORE_CASE).matches(host)
