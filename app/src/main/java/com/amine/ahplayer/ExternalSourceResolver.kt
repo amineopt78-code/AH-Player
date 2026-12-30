@@ -30,6 +30,35 @@ internal object ExternalSourceResolver {
         return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
+    fun isStreamTapeMediaUrl(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        return isStreamTapeHost(uri.host?.lowercase(Locale.ROOT).orEmpty()) &&
+            uri.path.equals("/get_video", ignoreCase = true)
+    }
+
+    fun resolveStreamTapeMedia(input: String, referer: String): Result {
+        val uri = safeHttps(input)
+        if (!isStreamTapeHost(uri.host.lowercase(Locale.ROOT)) ||
+            !uri.path.equals("/get_video", ignoreCase = true)) {
+            throw IllegalArgumentException("رابط Streamtape المباشر غير صالح")
+        }
+        val mediaUrl = if (Regex("[?&]stream=").containsMatchIn(uri.toString())) uri.toString()
+            else uri.toString() + (if (uri.rawQuery.isNullOrBlank()) "?" else "&") + "stream=1"
+        val safeReferer = runCatching { safeHttps(referer).toString() }.getOrElse { "https://${uri.host}/" }
+        val response = request(
+            mediaUrl,
+            "GET",
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "*/*", "Referer" to safeReferer)
+        )
+        if (response.code !in 200..299) {
+            throw IllegalStateException("رفض Streamtape رابط الفيديو (HTTP ${response.code})")
+        }
+        return Result(
+            response.finalUrl,
+            mapOf("User-Agent" to USER_AGENT, "Referer" to safeReferer)
+        )
+    }
+
     fun requiresBrowser(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
@@ -41,6 +70,8 @@ internal object ExternalSourceResolver {
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri)
+            isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
+                resolveStreamTapeMedia(uri.toString(), "https://$host/")
             isStreamTapeHost(host) -> resolveStreamTape(uri)
             isStreamWishHost(host) || isVidHideHost(host) -> resolveStreamPage(uri)
             else -> Result(uri.toString())
