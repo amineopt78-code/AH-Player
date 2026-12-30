@@ -20,7 +20,7 @@ internal object PlaybackSupport {
             val key = name.lowercase(Locale.ROOT)
             if (name.matches(Regex("[A-Za-z0-9-]+")) &&
                 key !in BLOCKED_MEDIA_HEADERS && !key.startsWith("sec-") &&
-                value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) {
+                value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) {
                 headers[name] = value
             }
         }
