@@ -173,7 +173,24 @@ internal object BrowserMediaResolver {
                 handler.post { finish(null, IllegalStateException("تم إلغاء استخراج المصدر")) }
             }
             handler.postAtTime(
-                { finish(null, IllegalStateException("انتهت مهلة صفحة المصدر دون اكتشاف رابط فيديو")) },
+                {
+                    if (pageUrl.contains("streamwish", true) || pageUrl.contains("vidhide", true)) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            val fallback = runCatching {
+                                ExternalSourceResolver.resolve(pageUrl, context.applicationContext)
+                            }
+                            handler.post {
+                                if (fallback.isSuccess) finish(fallback.getOrNull(), null)
+                                else finish(null, IllegalStateException(
+                                    "انتهت مهلة استخراج المصدر ولم ينجح التحليل الاحتياطي: " +
+                                        (fallback.exceptionOrNull()?.message ?: "لا يوجد رابط فيديو")
+                                ))
+                            }
+                        }
+                    } else {
+                        finish(null, IllegalStateException("انتهت مهلة صفحة المصدر دون اكتشاف رابط فيديو"))
+                    }
+                },
                 view,
                 SystemClock.uptimeMillis() + MAX_WAIT_MS
             )
