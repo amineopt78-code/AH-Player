@@ -1,6 +1,5 @@
 package com.amine.ahplayer
 
-import org.json.JSONObject
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,7 +52,7 @@ class ExternalSourceResolverTest {
             )))
         assertEquals("https://cdn.example/serialized.mp4",
             ExternalSourceResolver.extractSignedVideoUrl(
-                """{"signedVideoMp4Url":"{\\"url\\":\\"https://cdn.example/serialized.mp4\\"}"}"""
+                """{"signedVideoMp4Url":"{\"url\":\"https://cdn.example/serialized.mp4\"}"}"""
             ))
     }
 
@@ -66,26 +65,22 @@ class ExternalSourceResolverTest {
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://example.com/video.mp4"))
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://gofile.io/d/abc"))
     }
-    @Test fun goFileCollectorFindsNestedExtensionlessVideosAndRanksQuality() {
-        val files = mutableListOf<Pair<String, String>>()
-        val children = JSONObject(
-            """{"folder":{"type":"folder","children":{"nested":{"type":"folder","children":{"low":{"type":"file","name":"episode-720p.mp4","link":"https://store1.gofile.io/download/web/low"},"high":{"type":"file","name":"episode-1080p.mp4","link":"https://store2.gofile.io/download/web/high"}}}},"extensionless":{"type":"file","name":"episode-final","mimetype":"video/mp4","link":"https://store3.gofile.io/download/web/final"}}"""
-        )
-        ExternalSourceResolver.collectGoFileLinks(children, files, 0)
-        assertEquals(3, files.size)
-        assertTrue(files.any { it.first == "episode-final" })
-        assertEquals("https://store2.gofile.io/download/web/high", files.maxByOrNull {
-            Regex("""(\\d{3,4})p""", RegexOption.IGNORE_CASE).find(it.first)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        }?.second)
+    @Test fun goFileSelectorAcceptsExtensionlessMimeAndRanksHighestQuality() {
+        val selected = ExternalSourceResolver.selectGoFileVideo(listOf(
+            ExternalSourceResolver.GoFileEntry("episode-720p.mp4", "https://store1.gofile.io/download/web/low", "video/mp4", "file"),
+            ExternalSourceResolver.GoFileEntry("episode-1080p.mp4", "https://store2.gofile.io/download/web/high", "video/mp4", "file"),
+            ExternalSourceResolver.GoFileEntry("episode-final", "https://store3.gofile.io/download/web/final", "video/mp4", "file")
+        ))
+        assertEquals("https://store2.gofile.io/download/web/high", selected?.link)
     }
 
-    @Test fun goFileCollectorRejectsFoldersNonVideoFilesAndUntrustedHosts() {
-        val files = mutableListOf<Pair<String, String>>()
-        val children = JSONObject(
-            """{"folder":{"type":"folder","name":"folder.mp4","link":"https://store1.gofile.io/folder.mp4"},"text":{"type":"file","name":"notes.txt","link":"https://store1.gofile.io/notes.txt"},"bad":{"type":"file","name":"episode.mp4","link":"https://evil.example/episode.mp4"}}"""
-        )
-        ExternalSourceResolver.collectGoFileLinks(children, files, 0)
-        assertTrue(files.isEmpty())
+    @Test fun goFileSelectorRejectsFoldersNonVideoFilesAndUntrustedHosts() {
+        val selected = ExternalSourceResolver.selectGoFileVideo(listOf(
+            ExternalSourceResolver.GoFileEntry("folder.mp4", "https://store1.gofile.io/folder.mp4", "", "folder"),
+            ExternalSourceResolver.GoFileEntry("notes.txt", "https://store1.gofile.io/notes.txt", "text/plain", "file"),
+            ExternalSourceResolver.GoFileEntry("episode.mp4", "https://evil.example/episode.mp4", "video/mp4", "file")
+        ))
+        assertEquals(null, selected)
     }
 
 }
