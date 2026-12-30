@@ -207,8 +207,11 @@ private fun PlayerScreen(request: PlaybackRequest) {
     LaunchedEffect(request, player) {
         playbackError = null
         try {
-            val resolution = withContext(Dispatchers.IO) {
-                val host = Uri.parse(request.url).host.orEmpty().lowercase()
+            val sourceHost = Uri.parse(request.url).host.orEmpty().lowercase()
+            val resolution = if (ExternalSourceResolver.requiresBrowser(request.url)) {
+                BrowserMediaResolver.resolve(context, request.url)
+            } else withContext(Dispatchers.IO) {
+                val host = sourceHost
                 when {
                     ExternalSourceResolver.supports(request.url) -> ExternalSourceResolver.resolve(request.url)
                     host == "mediafire.com" || host.endsWith(".mediafire.com") ->
