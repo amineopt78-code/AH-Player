@@ -58,10 +58,14 @@ internal object BrowserMediaResolver {
                         if(v.paused){var p=v.play(); if(p&&p.catch)p.catch(function(){});}
                         var u=v.currentSrc||v.src;
                         if(u && /^https:\\/\\//i.test(u)) a.push(u);
-                        if(!u){v.querySelectorAll('source').forEach(function(s){
+                        v.querySelectorAll('source').forEach(function(s){
                           var su=s.src||s.getAttribute('src');
                           if(su && /^https:\\/\\//i.test(su)) a.push(su);
-                        });}
+                        });
+                      });
+                      document.querySelectorAll('iframe').forEach(function(f){
+                        var u=f.src||f.getAttribute('src');
+                        if(u && /^https:\\/\\//i.test(u)) a.push(u);
                       });
                       try { performance.getEntriesByType('resource').forEach(function(e){
                         if(/\.(m3u8|mp4|webm)(\?|$)/i.test(e.name)) a.push(e.name);
@@ -73,12 +77,23 @@ internal object BrowserMediaResolver {
                     if (done) return@evaluateJavascript
                     runCatching {
                         val array = JSONArray(raw ?: "[]")
-                        for (i in 0 until array.length()) candidates.add(array.optString(i))
+                        for (i in 0 until array.length()) {
+                            val candidate = array.optString(i)
+                            if (candidate.startsWith("https://", true) &&
+                                (PlaybackSupport.hasMediaExtension(candidate) || ExternalSourceResolver.supports(candidate) ||
+                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate))) candidates.add(candidate)
+                        }
                     }
-                    val selected = PlaybackSupport.selectMediaCandidate(candidates)
+                    val selected = candidates.firstOrNull { ExternalSourceResolver.supports(it) }
+                        ?: PlaybackSupport.selectMediaCandidate(candidates)
                     if (selected != null) {
                         val captured = sentHeaders[selected]
-                        if (ExternalSourceResolver.isStreamTapeMediaUrl(selected)) {
+                        if (ExternalSourceResolver.supports(selected) && !ExternalSourceResolver.isStreamTapeMediaUrl(selected)) {
+                            CoroutineScope(Dispatchers.IO).launch {
+                                val resolved = runCatching { ExternalSourceResolver.resolve(selected, context.applicationContext) }
+                                handler.post { finish(resolved.getOrNull(), resolved.exceptionOrNull()) }
+                            }
+                        } else if (ExternalSourceResolver.isStreamTapeMediaUrl(selected)) {
                             if (resolvingStreamTape) return@evaluateJavascript
                             resolvingStreamTape = true
                             val streamReferer = captured?.entries
@@ -136,9 +151,12 @@ internal object BrowserMediaResolver {
                         val path = request.url.path.orEmpty().lowercase()
                         val accept = request.requestHeaders.entries
                             .firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty().lowercase()
+                        val host = request.url.host.orEmpty().lowercase()
+                        val goFileDownload = host.endsWith(".gofile.io") && path.contains("/download/")
+                        val providerEmbed = ExternalSourceResolver.supports(url)
                         val looksLikeMedia = path.endsWith(".m3u8") || path.endsWith(".mp4") ||
-                            path.endsWith(".webm") || accept.contains("video/") ||
-                            accept.contains("application/vnd.apple.mpegurl") ||
+                            path.endsWith(".webm") || goFileDownload || providerEmbed ||
+                            accept.contains("video/") || accept.contains("application/vnd.apple.mpegurl") ||
                             accept.contains("application/x-mpegurl")
                         if (looksLikeMedia) candidates.add(url)
                     }
