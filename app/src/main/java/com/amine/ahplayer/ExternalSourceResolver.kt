@@ -408,7 +408,7 @@ internal object ExternalSourceResolver {
                                 .replace("\\u0026", "&")
                                 .replace("\\u003d", "=")
                                 .replace("\\u003a", ":")
-                            valid(Regex("""https://[^"\\s]+""", RegexOption.IGNORE_CASE).find(decoded)?.value)
+                            valid(Regex("""https://[^"\\\\\\s]+""", RegexOption.IGNORE_CASE).find(decoded)?.value?.trimEnd('\\'))
                         } else null
                     }
                 }
