@@ -205,7 +205,10 @@ internal object BrowserMediaResolver {
                             cookie = cookieManager.getCookie(goFileDownload).orEmpty()
                         )
                         finish(ExternalSourceResolver.Result(goFileDownload, headers), null)
-                    } else if (pageUrl.contains("streamwish", true) || pageUrl.contains("vidhide", true)) {
+                    } else if (ExternalSourceResolver.isStreamWishOrVidHidePage(pageUrl)) {
+                        // Provider aliases such as swhoi.com/swdyu.com do not contain
+                        // "streamwish" in their hostname. Resolve all supported aliases
+                        // through the same fallback instead of returning a false timeout.
                         CoroutineScope(Dispatchers.IO).launch {
                             val fallback = runCatching {
                                 ExternalSourceResolver.resolve(pageUrl, context.applicationContext)
