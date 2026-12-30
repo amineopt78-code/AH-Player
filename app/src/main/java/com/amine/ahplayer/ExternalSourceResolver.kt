@@ -120,7 +120,8 @@ internal object ExternalSourceResolver {
         // Some mirrors redirect the share page directly to a CDN media URL.
         // request() already validates that cross-host redirects are HTTPS and point
         // to a public media path; return that URL instead of trying to parse video bytes as HTML.
-        if (isPublicMediaUrl(finalPage)) {
+        if (isPublicMediaUrl(finalPage) || response.contentType.startsWith("video/") ||
+            response.contentType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")) {
             return Result(
                 finalPage.toString(),
                 mapOf(
@@ -142,7 +143,7 @@ internal object ExternalSourceResolver {
             it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2]
         }.toList()
         for (key in priority) found.firstOrNull { it.first == key }?.second?.let { candidates.add(it) }
-        Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
+        Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|webm)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
             .findAll(combined).forEach { candidates.add(it.value) }
 
         for (raw in candidates) {
@@ -153,7 +154,7 @@ internal object ExternalSourceResolver {
                 safeHttps(absolute)
             }.getOrNull() ?: continue
             val path = target.path.lowercase(Locale.ROOT)
-            if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
+            if (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".webm")) {
                 return Result(
                     target.toString(),
                     mapOf("User-Agent" to USER_AGENT, "Referer" to "$origin/", "Origin" to origin)
@@ -163,11 +164,18 @@ internal object ExternalSourceResolver {
         throw IllegalStateException("لم يُعثر على رابط فيديو مباشر في صفحة $host")
     }
 
-    private data class HttpReply(val code: Int, val body: String, val finalUrl: String)
+    private data class HttpReply(
+        val code: Int,
+        val body: String,
+        val finalUrl: String,
+        val contentType: String
+    )
 
     private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
         var current = safeHttps(url)
+        val visited = HashSet<String>()
         repeat(6) { hop ->
+            if (!visited.add(current.toString())) throw IllegalStateException("اكتُشفت حلقة تحويل في رابط المصدر")
             val connection = current.toURL().openConnection() as HttpURLConnection
             try {
                 connection.instanceFollowRedirects = false
@@ -176,7 +184,15 @@ internal object ExternalSourceResolver {
                 connection.readTimeout = 30_000
                 connection.setRequestProperty("User-Agent", USER_AGENT)
                 connection.setRequestProperty("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
-                headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+                val crossHost = hop > 0 && visited.dropLast(1).lastOrNull()?.let {
+                    runCatching { URI(it).host.equals(current.host, true) }.getOrDefault(false)
+                } == false
+                headers.forEach { (name, value) ->
+                    // Never forward credentials/cookies to a different CDN host.
+                    if (!crossHost || !name.equals("Authorization", true) && !name.equals("Cookie", true)) {
+                        connection.setRequestProperty(name, value)
+                    }
+                }
                 val code = connection.responseCode
                 if (code in 300..399) {
                     val location = connection.getHeaderField("Location")
@@ -186,8 +202,6 @@ internal object ExternalSourceResolver {
                     val newHost = next.host.lowercase(Locale.ROOT)
                     val sameProvider = (isStreamWishHost(oldHost) && isStreamWishHost(newHost)) ||
                         (isVidHideHost(oldHost) && isVidHideHost(newHost))
-                    // StreamWish/VidHide commonly redirect the player page to a separate
-                    // public CDN. Accept only HTTPS media-file URLs, never arbitrary hosts.
                     val publicMediaCdn = newHost != oldHost && isPublicMediaUrl(next)
                     if (newHost != oldHost && !sameProvider && !publicMediaCdn) {
                         throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف غير موثوق")
@@ -196,9 +210,16 @@ internal object ExternalSourceResolver {
                     current = next
                     return@repeat
                 }
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+                val mediaResponse = isPublicMediaUrl(current) ||
+                    contentType.startsWith("video/") ||
+                    contentType in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+                // Do not read video bytes into the bounded HTML parser (large MP4s
+                // otherwise fail with "page exceeds size limit" before Media3 sees them).
+                val stream = if (code in 200..299 && !mediaResponse) connection.inputStream
+                    else if (code !in 200..299) connection.errorStream else null
                 val body = if (stream == null) "" else stream.use { readLimited(it) }
-                return HttpReply(code, body, current.toString())
+                return HttpReply(code, body, current.toString(), contentType)
             } finally {
                 connection.disconnect()
             }
@@ -283,7 +304,8 @@ internal object ExternalSourceResolver {
     private fun isPublicMediaUrl(uri: URI): Boolean {
         val host = uri.host.lowercase(Locale.ROOT)
         if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-            host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) || host.contains(":")) return false
+            host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) || host.contains(":") ||
+            host == "0.0.0.0") return false
         val path = uri.path.lowercase(Locale.ROOT)
         return path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".webm")
     }
