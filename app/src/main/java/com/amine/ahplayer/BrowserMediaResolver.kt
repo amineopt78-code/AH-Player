@@ -57,19 +57,19 @@ internal object BrowserMediaResolver {
                       document.querySelectorAll('video').forEach(function(v){
                         if(v.paused){var p=v.play(); if(p&&p.catch)p.catch(function(){});}
                         var u=v.currentSrc||v.src;
-                        if(u && /^https:\\/\\//i.test(u)) a.push(u);
+                        if(u && /^https:\/\//i.test(u)) a.push(u);
                         v.querySelectorAll('source').forEach(function(s){
                           var su=s.src||s.getAttribute('src');
-                          if(su && /^https:\\/\\//i.test(su)) a.push(su);
+                          if(su && /^https:\/\//i.test(su)) a.push(su);
                         });
                       });
                       document.querySelectorAll('iframe').forEach(function(f){
                         var u=f.src||f.getAttribute('src');
-                        if(u && /^https:\\/\\//i.test(u)) a.push(u);
+                        if(u && /^https:\/\//i.test(u)) a.push(u);
                       });
                       // GoFile does not start the file request until its download control
                       // is activated; merely observing the preview page is insufficient.
-                      if (/^(www\\.)?gofile\\.io$/i.test(location.hostname) &&
+                      if (/^(www\.)?gofile\.io$/i.test(location.hostname) &&
                           !window.__azGofileDownloadTriggered) {
                         var controls=Array.from(document.querySelectorAll('button,a,[role="button"]'));
                         var download=controls.find(function(el){
