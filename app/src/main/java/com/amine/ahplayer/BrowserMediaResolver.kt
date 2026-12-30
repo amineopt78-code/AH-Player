@@ -67,6 +67,17 @@ internal object BrowserMediaResolver {
                         var u=f.src||f.getAttribute('src');
                         if(u && /^https:\\/\\//i.test(u)) a.push(u);
                       });
+                      // GoFile does not start the file request until its download control
+                      // is activated; merely observing the preview page is insufficient.
+                      if (/^(www\\.)?gofile\\.io$/i.test(location.hostname) &&
+                          !window.__azGofileDownloadTriggered) {
+                        var controls=Array.from(document.querySelectorAll('button,a,[role="button"]'));
+                        var download=controls.find(function(el){
+                          var label=((el.innerText||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'')).trim();
+                          return /download|download file|تحميل|تنزيل/i.test(label) && el.getClientRects().length;
+                        });
+                        if(download){window.__azGofileDownloadTriggered=true;download.click();}
+                      }
                       try { performance.getEntriesByType('resource').forEach(function(e){
                         if(/\.(m3u8|mp4|webm)(\?|$)/i.test(e.name)) a.push(e.name);
                       }); } catch(e){}
@@ -84,8 +95,12 @@ internal object BrowserMediaResolver {
                                  ExternalSourceResolver.isStreamTapeMediaUrl(candidate))) candidates.add(candidate)
                         }
                     }
-                    val selected = candidates.firstOrNull { ExternalSourceResolver.supports(it) }
-                        ?: PlaybackSupport.selectMediaCandidate(candidates)
+                    // Prefer an actual media request over an iframe/provider page.
+                    // Provider pages are only parsed by the timeout fallback below, after
+                    // Chromium has had time to execute their player scripts and request media.
+                    val selected = PlaybackSupport.selectMediaCandidate(
+                        candidates.filter { PlaybackSupport.hasMediaExtension(it) }
+                    )
                     if (selected != null) {
                         val captured = sentHeaders[selected]
                         if (ExternalSourceResolver.supports(selected) && !ExternalSourceResolver.isStreamTapeMediaUrl(selected)) {
@@ -174,7 +189,23 @@ internal object BrowserMediaResolver {
             }
             handler.postAtTime(
                 {
-                    if (pageUrl.contains("streamwish", true) || pageUrl.contains("vidhide", true)) {
+                    val goFileDownload = candidates.firstOrNull { candidate ->
+                        runCatching {
+                            val uri = URI(candidate)
+                            uri.host.orEmpty().lowercase().endsWith(".gofile.io") &&
+                                uri.path.orEmpty().contains("/download/", true)
+                        }.getOrDefault(false)
+                    }
+                    if (goFileDownload != null) {
+                        val captured = sentHeaders[goFileDownload]
+                        val headers = PlaybackSupport.mediaHeaders(
+                            captured = captured,
+                            userAgent = view.settings.userAgentString,
+                            pageOrigin = origin,
+                            cookie = cookieManager.getCookie(goFileDownload).orEmpty()
+                        )
+                        finish(ExternalSourceResolver.Result(goFileDownload, headers), null)
+                    } else if (pageUrl.contains("streamwish", true) || pageUrl.contains("vidhide", true)) {
                         CoroutineScope(Dispatchers.IO).launch {
                             val fallback = runCatching {
                                 ExternalSourceResolver.resolve(pageUrl, context.applicationContext)
