@@ -373,26 +373,58 @@ internal object ExternalSourceResolver {
 
     /** Find the best available signed media URL across FireStream response variants. */
     internal fun extractSignedVideoUrl(value: Any?): String? {
-        val keys = listOf("signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url")
+        val signedKeys = listOf("signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url")
+        val urlKeys = listOf("url", "href", "src", "file", "link", "value", "videoUrl", "signedUrl")
         fun valid(candidate: String?): String? = candidate?.trim()?.takeIf {
             it.startsWith("https://", true) && runCatching { safeHttps(it) }.isSuccess
         }
+        fun nestedUrl(candidate: Any?, depth: Int = 0): String? {
+            if (candidate == null || depth > 8) return null
+            return when (candidate) {
+                is String -> {
+                    valid(candidate) ?: run {
+                        val raw = candidate.trim()
+                        if ((raw.startsWith("{") && raw.endsWith("}")) ||
+                            (raw.startsWith("[") && raw.endsWith("]"))) {
+                            runCatching {
+                                if (raw.startsWith("{")) nestedUrl(JSONObject(raw), depth + 1)
+                                else nestedUrl(JSONArray(raw), depth + 1)
+                            }.getOrNull()
+                        } else null
+                    }
+                }
+                is JSONObject -> {
+                    val keys = candidate.keys().asSequence().toList()
+                    keys.firstNotNullOfOrNull { key ->
+                        if (key in urlKeys) nestedUrl(candidate.opt(key), depth + 1) else null
+                    } ?: keys.firstNotNullOfOrNull { nestedUrl(candidate.opt(it), depth + 1) }
+                }
+                is JSONArray -> (0 until candidate.length()).firstNotNullOfOrNull {
+                    nestedUrl(candidate.opt(it), depth + 1)
+                }
+                is Map<*, *> -> {
+                    candidate.entries.firstNotNullOfOrNull { (key, item) ->
+                        if (key?.toString() in urlKeys) nestedUrl(item, depth + 1) else null
+                    } ?: candidate.values.firstNotNullOfOrNull { nestedUrl(it, depth + 1) }
+                }
+                is Iterable<*> -> candidate.firstNotNullOfOrNull { nestedUrl(it, depth + 1) }
+                else -> null
+            }
+        }
         return when (value) {
             is JSONObject -> {
-                val direct = keys.firstNotNullOfOrNull { key -> valid(value.optString(key).takeIf { value.has(key) }) }
-                direct ?: run {
-                    val iterator = value.keys()
-                    var found: String? = null
-                    while (iterator.hasNext() && found == null) found = extractSignedVideoUrl(value.opt(iterator.next()))
-                    found
-                }
+                val keys = value.keys().asSequence().toList()
+                keys.firstNotNullOfOrNull { key ->
+                    if (key in signedKeys) nestedUrl(value.opt(key)) else null
+                } ?: keys.firstNotNullOfOrNull { nestedUrl(value.opt(it)) }
             }
-            is JSONArray -> (0 until value.length()).firstNotNullOfOrNull { extractSignedVideoUrl(value.opt(it)) }
             is Map<*, *> -> {
-                val direct = keys.firstNotNullOfOrNull { key -> valid(value[key] as? String) }
-                direct ?: value.values.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
+                value.entries.firstNotNullOfOrNull { (key, item) ->
+                    if (key?.toString() in signedKeys) nestedUrl(item) else null
+                } ?: value.values.firstNotNullOfOrNull { nestedUrl(it) }
             }
-            is Iterable<*> -> value.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
+            is JSONArray, is Iterable<*> -> nestedUrl(value)
+            is String -> nestedUrl(value)
             else -> null
         }
     }
