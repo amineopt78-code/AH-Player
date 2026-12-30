@@ -158,11 +158,12 @@ internal object ExternalSourceResolver {
                 collectGoFileLinks(data.optJSONObject("children"), files, 0)
                 if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 val selected = files.maxByOrNull { qualityScore(it.first) }!!
+                // The account token authenticates the GoFile API request only.
+                // File links are signed CDN URLs; forwarding account credentials to
+                // store*.gofile.io can trigger HTTP 403/429 and is unnecessary.
                 return Result(
                     selected.second,
                     mapOf(
-                        "Cookie" to "accountToken=$token",
-                        "Authorization" to "Bearer $token",
                         "Referer" to "https://gofile.io/",
                         "Origin" to "https://gofile.io",
                         "User-Agent" to USER_AGENT
