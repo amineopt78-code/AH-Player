@@ -121,7 +121,7 @@ internal object BrowserMediaResolver {
 
                 override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url.toString()
-                    if (PlaybackSupport.hasMediaExtension(url)) {
+                    if (PlaybackSupport.hasMediaExtension(url) || ExternalSourceResolver.isStreamTapeMediaUrl(url)) {
                         sentHeaders[url] = HashMap(request.requestHeaders)
                     }
                     return null // observe only; Chromium performs the request unchanged
