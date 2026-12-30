@@ -121,7 +121,11 @@ internal object BrowserMediaResolver {
 
                 override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url.toString()
-                    if (PlaybackSupport.hasMediaExtension(url) || ExternalSourceResolver.isStreamTapeMediaUrl(url)) {
+                    // Signed provider/CDN media URLs are frequently extensionless.
+                    // Capture HTTPS subrequest headers, then forward only safe playback
+                    // headers selected by PlaybackSupport.mediaHeaders().
+                    if (!request.isForMainFrame && request.url.scheme.equals("https", true) &&
+                        sentHeaders.size < 512) {
                         sentHeaders[url] = HashMap(request.requestHeaders)
                     }
                     return null // observe only; Chromium performs the request unchanged
