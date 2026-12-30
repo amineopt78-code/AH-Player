@@ -1,7 +1,5 @@
 package com.amine.ahplayer
 
-import org.json.JSONObject
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,7 +31,7 @@ class ExternalSourceResolverTest {
     }
 
     @Test fun fireStreamSignedUrlCanBeFoundInNestedApiPayload() {
-        val payload = JSONObject("""{"status":"ok","data":{"video":{"signedVideoUrl":"https://cdn.example/video.mp4"}}}""")
+        val payload = mapOf("status" to "ok", "data" to mapOf("video" to mapOf("signedVideoUrl" to "https://cdn.example/video.mp4")))
         assertEquals("https://cdn.example/video.mp4", ExternalSourceResolver.extractSignedVideoUrl(payload))
     }
 
