@@ -54,11 +54,17 @@ internal object BrowserMediaResolver {
                 val js = """
                     (function(){
                       var a=[];
-                      document.querySelectorAll('video,video source,source').forEach(function(e){
-                        var u=e.currentSrc||e.src||e.getAttribute('src'); if(u) a.push(u);
+                      document.querySelectorAll('video').forEach(function(v){
+                        if(v.paused){var p=v.play(); if(p&&p.catch)p.catch(function(){});}
+                        var u=v.currentSrc||v.src;
+                        if(u && /^https:\\/\\//i.test(u)) a.push(u);
+                        if(!u){v.querySelectorAll('source').forEach(function(s){
+                          var su=s.src||s.getAttribute('src');
+                          if(su && /^https:\\/\\//i.test(su)) a.push(su);
+                        });}
                       });
                       try { performance.getEntriesByType('resource').forEach(function(e){
-                        if(/\\.(m3u8|mp4|webm)(\\?|$)/i.test(e.name)) a.push(e.name);
+                        if(/\.(m3u8|mp4|webm)(\?|$)/i.test(e.name)) a.push(e.name);
                       }); } catch(e){}
                       return JSON.stringify(a);
                     })();
@@ -127,6 +133,14 @@ internal object BrowserMediaResolver {
                     if (!request.isForMainFrame && request.url.scheme.equals("https", true) &&
                         sentHeaders.size < 512) {
                         sentHeaders[url] = HashMap(request.requestHeaders)
+                        val path = request.url.path.orEmpty().lowercase()
+                        val accept = request.requestHeaders.entries
+                            .firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty().lowercase()
+                        val looksLikeMedia = path.endsWith(".m3u8") || path.endsWith(".mp4") ||
+                            path.endsWith(".webm") || accept.contains("video/") ||
+                            accept.contains("application/vnd.apple.mpegurl") ||
+                            accept.contains("application/x-mpegurl")
+                        if (looksLikeMedia) candidates.add(url)
                     }
                     return null // observe only; Chromium performs the request unchanged
                 }
