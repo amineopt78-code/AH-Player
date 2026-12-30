@@ -137,7 +137,7 @@ internal object ExternalSourceResolver {
             if (response.code == 401 || response.code == 403 || status == "error-token") {
                 token = getGoFileToken(context, forceRefresh = true)
                 response = request(
-                    "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&sortField=createTime&sortDirection=-1",
+                    "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&maxdepth=4&sortField=createTime&sortDirection=-1",
                     "GET",
                     goFileHeaders(token, windowOffset)
                 )
