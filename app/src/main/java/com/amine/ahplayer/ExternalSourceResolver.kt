@@ -72,7 +72,9 @@ internal object ExternalSourceResolver {
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
         // Public GoFile shares use the normal browser preview flow.
         // The /contents listing API is Premium-only; a guest token cannot access it.
-        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host)
+        // FireStream exposes signed media only after its player scripts run.
+        return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host) ||
+            isFireStreamHost(host)
     }
 
     fun resolve(input: String, context: Context? = null): Result {
@@ -476,6 +478,9 @@ internal object ExternalSourceResolver {
 
     private fun isVidHideHost(host: String): Boolean =
         Regex("""(^|\.)(vidhide(pro)?\.(com|net|site|to|me|org|tv)|vidhidehub\.com)$""", RegexOption.IGNORE_CASE).matches(host)
+
+    private fun isFireStreamHost(host: String): Boolean =
+        host == "firestream.to" || host.endsWith(".firestream.to")
 
     private fun isHost(host: String, domain: String): Boolean =
         host == domain || host.endsWith(".$domain")
