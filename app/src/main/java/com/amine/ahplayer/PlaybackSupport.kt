@@ -24,6 +24,44 @@ internal object PlaybackSupport {
         return headers
     }
     fun hasMediaExtension(url: String): Boolean = mediaRank(url) < UNKNOWN_RANK
+
+    /** Rebuilds Streamtape's signed get_video URL from its substring-obfuscated page script. */
+    fun buildStreamTapeMediaUrl(html: String, origin: String): String? {
+        val assignment = Regex(
+            """getElementById\\(['"](?:robot|ideoo|bot)link['"]\\)\\.innerHTML\\s*=\\s*['"]([^'"]*)['"]\\s*\\+\\s*\\(['"]([^'"]*)['"]\\)((?:\\s*\\.substring\\(\\d+\\))*)""",
+            RegexOption.IGNORE_CASE
+        ).findAll(html).toList().sortedBy { match ->
+            when {
+                match.value.contains("robotlink", true) -> 0
+                match.value.contains("ideoo", true) -> 1
+                else -> 2
+            }
+        }.firstOrNull()
+        var built = if (assignment != null) {
+            var tail = assignment.groupValues[2]
+            Regex("""\\.substring\\((\\d+)\\)""").findAll(assignment.groupValues[3]).forEach { sub ->
+                val offset = sub.groupValues[1].toIntOrNull() ?: return@forEach
+                if (offset <= tail.length) tail = tail.substring(offset)
+            }
+            assignment.groupValues[1] + tail
+        } else {
+            Regex(
+                """getElementById\\(['"](?:robot|ideoo|bot)link['"]\\)\\.innerHTML\\s*=\\s*['"]([^'"]*get_video\\?[^'"]*)['"]""",
+                RegexOption.IGNORE_CASE
+            ).find(html)?.groupValues?.get(1) ?: return null
+        }
+        built = built.replace("\\\\/", "/").replace("\\/", "/").replace("&amp;", "&").trim()
+        if (!built.contains("get_video?", true)) return null
+        val absolute = when {
+            built.startsWith("https://", true) -> built
+            built.startsWith("http://", true) -> return null
+            built.startsWith("//") -> "https:$built"
+            built.startsWith("/") -> origin.trimEnd('/') + built
+            else -> "https://" + built
+        }
+        return if (Regex("[?&]stream=").containsMatchIn(absolute)) absolute
+            else absolute + (if (absolute.contains("?")) "&" else "?") + "stream=1"
+    }
     fun selectMediaCandidate(candidates: Collection<String>): String? =
         candidates.filter(::isPlayableHttps).minByOrNull(::mediaRank)
     fun describeFailure(errorCodeName: String, httpStatus: Int?, url: String?): String {
