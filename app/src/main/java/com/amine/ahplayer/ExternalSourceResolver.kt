@@ -393,6 +393,11 @@ internal object ExternalSourceResolver {
                 }
                 found
             }
+            is Map<*, *> -> {
+                val direct = value["signedVideoUrl"] as? String
+                direct?.takeIf { it.startsWith("https://", true) } ?: value.values.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
+            }
+            is Iterable<*> -> value.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
             else -> null
         }
     }
