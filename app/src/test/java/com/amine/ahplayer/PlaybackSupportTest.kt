@@ -31,6 +31,23 @@ class PlaybackSupportTest {
     @Test fun unusableCandidatesAreIgnored() {
         assertNull(PlaybackSupport.selectMediaCandidate(listOf("blob:x", "http://cdn.example/a.m3u8", "https://localhost/a.m3u8")))
     }
+    @Test fun streamTapeSubstringChainBuildsSignedMediaUrl() {
+        val html = """<script>document.getElementById('robotlink').innerHTML = '//streamtape.com/get_video?id=abc' + ('xyztoken=123').substring(2).substring(1);</script>"""
+        assertEquals(
+            "https://streamtape.com/get_video?id=abctoken=123&stream=1",
+            PlaybackSupport.buildStreamTapeMediaUrl(html, "https://streamtape.com")
+        )
+    }
+    @Test fun streamTapePrefersRobotLinkOverDecoyBotLink() {
+        val html = """<script>
+            document.getElementById('botlink').innerHTML = '//streamtape.com/get_video?id=wrong' + ('xxxx').substring(4);
+            document.getElementById('robotlink').innerHTML = '//streamtape.com/get_video?id=right' + ('xxxTOKEN').substring(3);
+        </script>"""
+        assertEquals(
+            "https://streamtape.com/get_video?id=rightTOKEN&stream=1",
+            PlaybackSupport.buildStreamTapeMediaUrl(html, "https://streamtape.com")
+        )
+    }
     @Test fun failureDescriptionHidesPathAndToken() {
         assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS • HTTP 403 • cdn.example", PlaybackSupport.describeFailure("ERROR_CODE_IO_BAD_HTTP_STATUS", 403, "https://cdn.example/secret/a.m3u8?token=abc"))
     }
