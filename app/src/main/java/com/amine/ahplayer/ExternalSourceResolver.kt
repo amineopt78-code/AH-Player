@@ -253,10 +253,10 @@ internal object ExternalSourceResolver {
     }
 
     private fun isStreamWishHost(host: String): Boolean =
-        Regex("""(^|\.)streamwish\.(fun|to|com|net|site|top|live)$""", RegexOption.IGNORE_CASE).matches(host)
+        Regex("""(^|\.)(streamwish\.(fun|to|com|net|site|top|live|xyz|one)|swhoi\.com|swdyu\.com)$""", RegexOption.IGNORE_CASE).matches(host)
 
     private fun isVidHideHost(host: String): Boolean =
-        Regex("""(^|\.)vidhide(pro)?\.(com|net|site|to|me)$""", RegexOption.IGNORE_CASE).matches(host)
+        Regex("""(^|\.)(vidhide(pro)?\.(com|net|site|to|me|org|tv)|vidhidehub\.com)$""", RegexOption.IGNORE_CASE).matches(host)
 
     private fun isHost(host: String, domain: String): Boolean =
         host == domain || host.endsWith(".$domain")
