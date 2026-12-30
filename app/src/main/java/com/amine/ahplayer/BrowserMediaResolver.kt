@@ -67,9 +67,6 @@ internal object BrowserMediaResolver {
                           if(su && /^https:\/\//i.test(su)) a.push(su);
                         });
                       });
-                      try { performance.getEntriesByType('resource').forEach(function(e){
-                        if(/\.(m3u8|mp4|webm)(\?|$)/i.test(e.name)) a.push(e.name);
-                      }); } catch(e){}
                       return JSON.stringify(a);
                     })();
                 """.trimIndent()
@@ -173,8 +170,10 @@ internal object BrowserMediaResolver {
                         val host = request.url.host.orEmpty().lowercase()
                         val goFileDownload = host.endsWith(".gofile.io") && path.contains("/download/")
                         val providerEmbed = ExternalSourceResolver.supports(url)
-                        val looksLikeMedia = path.endsWith(".m3u8") || path.endsWith(".mp4") ||
-                            path.endsWith(".webm") || goFileDownload || providerEmbed ||
+                        val destination = request.requestHeaders.entries
+                            .firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value.orEmpty().lowercase()
+                        val looksLikeMedia = goFileDownload || providerEmbed ||
+                            destination == "video" ||
                             accept.contains("video/") || accept.contains("application/vnd.apple.mpegurl") ||
                             accept.contains("application/x-mpegurl")
                         if (looksLikeMedia) candidates.add(url)
@@ -182,12 +181,7 @@ internal object BrowserMediaResolver {
                     return null // observe only; Chromium performs the request unchanged
                 }
 
-                override fun onLoadResource(v: WebView, url: String) {
-                    if (url.startsWith("https://", true) && PlaybackSupport.hasMediaExtension(url)) {
-                        candidates.add(url)
-                    }
                 }
-            }
             continuation.invokeOnCancellation {
                 handler.post { finish(null, IllegalStateException("تم إلغاء استخراج المصدر")) }
             }
