@@ -223,7 +223,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
             } else withContext(Dispatchers.IO) {
                 val host = sourceHost
                 when {
-                    ExternalSourceResolver.supports(request.url) -> ExternalSourceResolver.resolve(request.url)
+                    ExternalSourceResolver.supports(request.url) -> ExternalSourceResolver.resolve(request.url, context.applicationContext)
                     host == "mediafire.com" || host.endsWith(".mediafire.com") ->
                         ExternalSourceResolver.Result(MediaFireResolver.resolve(request.url))
                     (host == "pixeldrain.com" || host.endsWith(".pixeldrain.com") ||
