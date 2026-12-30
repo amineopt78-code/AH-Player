@@ -139,15 +139,15 @@ internal object ExternalSourceResolver {
             .replace("&amp;", "&")
         val candidates = LinkedHashSet<String>()
         // Stream pages may expose media in JS/JSON fields or HTML5 source tags.
-        val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file|src)["']?\\s*[:=]\\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file|src)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         val priority = listOf("hls4", "hls2", "hls3", "hls", "file", "src")
         val found = keyPattern.findAll(combined).map {
             it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2]
         }.toList()
         for (key in priority) found.filter { it.first == key }.forEach { candidates.add(it.second) }
-        Regex("""(?is)<(?:source|video)\\b[^>]*?\\bsrc\\s*=\\s*["']([^"']+)["']""")
+        Regex("""(?is)<(?:source|video)\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""")
             .findAll(combined).forEach { candidates.add(it.groupValues[1]) }
-        Regex("""https?://[^\\s"'<>\\\\]+?\\.(?:m3u8|mp4|webm)(?:\\?[^\\s"'<>\\\\]*)?""", RegexOption.IGNORE_CASE)
+        Regex("""https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|webm)(?:\?[^\s"'<>\\]*)?""", RegexOption.IGNORE_CASE)
             .findAll(combined).forEach { candidates.add(it.value) }
 
         for (raw in candidates) {
