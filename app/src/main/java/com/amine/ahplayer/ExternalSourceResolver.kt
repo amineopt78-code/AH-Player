@@ -86,7 +86,13 @@ internal object ExternalSourceResolver {
         )
     }
 
-    fun isFireStreamPage(input: String): Boolean {\n        val uri = runCatching { URI(input) }.getOrNull() ?: return false\n        return isFireStreamHost(uri.host?.lowercase(Locale.ROOT).orEmpty()) &&\n            uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$"))\n    }\n\n    fun isGoFileSharePage(input: String): Boolean {
+    fun isFireStreamPage(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        return isFireStreamHost(uri.host?.lowercase(Locale.ROOT).orEmpty()) &&
+            uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$"))
+    }
+
+    fun isGoFileSharePage(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         return isHost(uri.host?.lowercase(Locale.ROOT).orEmpty(), "gofile.io") &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
