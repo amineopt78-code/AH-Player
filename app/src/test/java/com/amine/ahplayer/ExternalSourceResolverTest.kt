@@ -1,5 +1,7 @@
 package com.amine.ahplayer
 
+import org.json.JSONObject
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,4 +66,26 @@ class ExternalSourceResolverTest {
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://example.com/video.mp4"))
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://gofile.io/d/abc"))
     }
+    @Test fun goFileCollectorFindsNestedExtensionlessVideosAndRanksQuality() {
+        val files = mutableListOf<Pair<String, String>>()
+        val children = JSONObject(
+            """{"folder":{"type":"folder","children":{"nested":{"type":"folder","children":{"low":{"type":"file","name":"episode-720p.mp4","link":"https://store1.gofile.io/download/web/low"},"high":{"type":"file","name":"episode-1080p.mp4","link":"https://store2.gofile.io/download/web/high"}}}},"extensionless":{"type":"file","name":"episode-final","mimetype":"video/mp4","link":"https://store3.gofile.io/download/web/final"}}"""
+        )
+        ExternalSourceResolver.collectGoFileLinks(children, files, 0)
+        assertEquals(3, files.size)
+        assertTrue(files.any { it.first == "episode-final" })
+        assertEquals("https://store2.gofile.io/download/web/high", files.maxByOrNull {
+            Regex("""(\\d{3,4})p""", RegexOption.IGNORE_CASE).find(it.first)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        }?.second)
+    }
+
+    @Test fun goFileCollectorRejectsFoldersNonVideoFilesAndUntrustedHosts() {
+        val files = mutableListOf<Pair<String, String>>()
+        val children = JSONObject(
+            """{"folder":{"type":"folder","name":"folder.mp4","link":"https://store1.gofile.io/folder.mp4"},"text":{"type":"file","name":"notes.txt","link":"https://store1.gofile.io/notes.txt"},"bad":{"type":"file","name":"episode.mp4","link":"https://evil.example/episode.mp4"}}"""
+        )
+        ExternalSourceResolver.collectGoFileLinks(children, files, 0)
+        assertTrue(files.isEmpty())
+    }
+
 }
