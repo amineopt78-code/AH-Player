@@ -10,6 +10,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import java.net.URI
@@ -30,6 +33,7 @@ internal object BrowserMediaResolver {
             val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
             val view = WebView(context.applicationContext)
             var done = false
+            var resolvingStreamTape = false
             var origin = runCatching {
                 val uri = URI(pageUrl)
                 "${uri.scheme}://${uri.host}"
@@ -67,13 +71,30 @@ internal object BrowserMediaResolver {
                     }
                     val selected = PlaybackSupport.selectMediaCandidate(candidates)
                     if (selected != null) {
-                        val headers = PlaybackSupport.mediaHeaders(
-                            captured = sentHeaders[selected],
-                            userAgent = view.settings.userAgentString,
-                            pageOrigin = origin,
-                            cookie = cookieManager.getCookie(selected).orEmpty()
-                        )
-                        finish(ExternalSourceResolver.Result(selected, headers), null)
+                        val captured = sentHeaders[selected]
+                        if (ExternalSourceResolver.isStreamTapeMediaUrl(selected)) {
+                            if (resolvingStreamTape) return@evaluateJavascript
+                            resolvingStreamTape = true
+                            val streamReferer = captured?.entries
+                                ?.firstOrNull { it.key.equals("Referer", true) }?.value
+                                ?.takeIf { it.isNotBlank() } ?: "$origin/"
+                            CoroutineScope(Dispatchers.IO).launch {
+                                val resolved = runCatching {
+                                    ExternalSourceResolver.resolveStreamTapeMedia(selected, streamReferer)
+                                }
+                                handler.post {
+                                    finish(resolved.getOrNull(), resolved.exceptionOrNull())
+                                }
+                            }
+                        } else {
+                            val headers = PlaybackSupport.mediaHeaders(
+                                captured = captured,
+                                userAgent = view.settings.userAgentString,
+                                pageOrigin = origin,
+                                cookie = cookieManager.getCookie(selected).orEmpty()
+                            )
+                            finish(ExternalSourceResolver.Result(selected, headers), null)
+                        }
                     } else {
                         handler.postAtTime({ inspect() }, view, SystemClock.uptimeMillis() + 800L)
                     }
