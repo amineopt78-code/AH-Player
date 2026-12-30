@@ -156,14 +156,14 @@ internal object ExternalSourceResolver {
             if (response.code in 200..299 && status == "ok") {
                 val data = payload?.optJSONObject("data")
                     ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
-                val files = ArrayList<Pair<String, String>>()
+                val files = ArrayList<GoFileEntry>()
                 collectGoFileLinks(JSONObject().put("root", data), files, 0)
-                if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
-                val selected = files.maxByOrNull { qualityScore(it.first) }!!
+                val selected = selectGoFileVideo(files)
+                    ?: throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 // The account token authenticates the GoFile API request only.
                 // Signed CDN links must not receive account credentials.
                 return Result(
-                    selected.second,
+                    selected.link,
                     mapOf(
                         "Referer" to "https://gofile.io/",
                         "Origin" to "https://gofile.io",
@@ -253,7 +253,31 @@ internal object ExternalSourceResolver {
         )
     }
 
-    internal fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
+    internal data class GoFileEntry(
+        val name: String,
+        val link: String,
+        val mimeType: String = "",
+        val type: String = ""
+    )
+
+    internal fun selectGoFileVideo(items: List<GoFileEntry>): GoFileEntry? {
+        return items.asSequence()
+            .filter { item ->
+                val filename = item.name.ifBlank {
+                    runCatching { URI(item.link).path.substringAfterLast('/') }.getOrDefault("")
+                }.substringBefore('?').substringBefore('#')
+                val videoByName = Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(filename)
+                val isVideo = videoByName || item.mimeType.startsWith("video/", ignoreCase = true)
+                val isFile = item.type.isBlank() || item.type.equals("file", true) || item.type.equals("video", true)
+                val uri = runCatching { safeHttps(item.link) }.getOrNull()
+                uri != null && isHost(uri.host.lowercase(Locale.ROOT), "gofile.io") && isFile && isVideo
+            }
+            .distinctBy { it.link }
+            .maxByOrNull { qualityScore(it.name) }
+    }
+
+    private fun collectGoFileLinks(children: JSONObject?, out: MutableList<GoFileEntry>, depth: Int) {
         if (children == null || depth > 8) return
         val keys = children.keys()
         while (keys.hasNext()) {
@@ -262,21 +286,10 @@ internal object ExternalSourceResolver {
             val link = item.optString("link").ifBlank {
                 item.optString("directLink").ifBlank { item.optString("downloadUrl") }
             }.trim()
-            val type = item.optString("type").lowercase(Locale.ROOT)
             val mime = item.optString("mimetype").ifBlank { item.optString("mimeType") }
                 .lowercase(Locale.ROOT)
-            val filename = name.ifBlank {
-                runCatching { URI(link).path.substringAfterLast('/') }.getOrDefault("")
-            }.substringBefore('?').substringBefore('#')
-            val videoByName = Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
-                .containsMatchIn(filename)
-            val isVideo = videoByName || mime.startsWith("video/")
-            val isFile = type.isBlank() || type == "file" || type == "video"
-            val safeLink = runCatching { safeHttps(link) }.getOrNull()
-            if (safeLink != null && isHost(safeLink.host.lowercase(Locale.ROOT), "gofile.io") &&
-                isFile && isVideo && out.none { it.second == safeLink.toString() }) {
-                out.add((name.ifBlank { filename.ifBlank { "video" } }) to safeLink.toString())
-            }
+            val type = item.optString("type").lowercase(Locale.ROOT)
+            if (link.isNotBlank()) out.add(GoFileEntry(name, link, mime, type))
             item.optJSONObject("children")?.let { collectGoFileLinks(it, out, depth + 1) }
         }
     }
