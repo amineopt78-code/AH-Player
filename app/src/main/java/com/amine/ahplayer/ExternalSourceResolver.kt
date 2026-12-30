@@ -266,7 +266,7 @@ internal object ExternalSourceResolver {
                 val filename = item.name.ifBlank {
                     runCatching { URI(item.link).path.substringAfterLast('/') }.getOrDefault("")
                 }.substringBefore('?').substringBefore('#')
-                val videoByName = Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+                val videoByName = Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
                     .containsMatchIn(filename)
                 val isVideo = videoByName || item.mimeType.startsWith("video/", ignoreCase = true)
                 val isFile = item.type.isBlank() || item.type.equals("file", true) || item.type.equals("video", true)
