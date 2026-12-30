@@ -19,6 +19,13 @@ class PlaybackSupportTest {
         )
     }
 
+    @Test fun extensionlessOctetStreamOnRedirectedCdnIsTreatedAsMedia() {
+        assertEquals(true, PlaybackSupport.isMediaResponse("application/octet-stream", "cdn.example", "streamwish.example"))
+        assertEquals(false, PlaybackSupport.isMediaResponse("application/octet-stream", "streamwish.example", "streamwish.example"))
+        assertEquals(true, PlaybackSupport.isMediaResponse("video/mp4", "streamwish.example", "streamwish.example"))
+        assertEquals(false, PlaybackSupport.isMediaResponse("text/html", "cdn.example", "streamwish.example"))
+    }
+
     @Test fun resolvedHeadersReplaceIntentHeadersIgnoringCase() {
         val merged = PlaybackSupport.mergeHeaders(mapOf("referer" to "https://app.example/", "X-Keep" to "1"), mapOf("Referer" to "https://player.example/"))
         assertEquals(mapOf("X-Keep" to "1", "Referer" to "https://player.example/"), merged)
