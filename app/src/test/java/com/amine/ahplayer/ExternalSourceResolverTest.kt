@@ -17,6 +17,18 @@ class ExternalSourceResolverTest {
         assertTrue(ExternalSourceResolver.isStreamWishOrVidHidePage("https://vidhidehub.com/v/abc"))
     }
 
+    @Test fun streamTapeFilenameShareUrlIsRecognized() {
+        val url = "https://streamtape.com/v/q8xkxXwRdRfy23/Dragon_Ball_Super_Beerus_012_720p.mp4"
+        assertTrue(ExternalSourceResolver.supports(url))
+    }
+
+    @Test fun goFileShareUsesApiBeforeBrowserFallback() {
+        val url = "https://gofile.io/d/ZeoFWOtn"
+        assertTrue(ExternalSourceResolver.isGoFileSharePage(url))
+        assertTrue(ExternalSourceResolver.supports(url))
+        assertFalse(ExternalSourceResolver.requiresBrowser(url))
+    }
+
     @Test fun unrelatedHostsDoNotEnterProviderFallback() {
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://example.com/video.mp4"))
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://gofile.io/d/abc"))
