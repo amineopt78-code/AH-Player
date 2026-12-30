@@ -5,22 +5,29 @@ import java.util.Locale
 
 /** Pure playback helpers, kept free of Android types so they can be unit tested. */
 internal object PlaybackSupport {
-    private val FORWARDED_HEADERS = listOf("User-Agent", "Referer", "Origin", "Accept", "Accept-Language")
+    private val BLOCKED_MEDIA_HEADERS = setOf(
+        "host", "content-length", "connection", "accept-encoding", "range",
+        "transfer-encoding", "upgrade", "proxy-authorization", "proxy-connection",
+        "if-none-match", "if-modified-since", "priority", "dnt"
+    )
     fun mergeHeaders(base: Map<String, String>, override: Map<String, String>): Map<String, String> {
         val merged = base.filterKeys { key -> override.keys.none { it.equals(key, true) } }
         return merged + override
     }
     fun mediaHeaders(captured: Map<String, String>?, userAgent: String, pageOrigin: String, cookie: String): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
-        if (captured != null) {
-            for (name in FORWARDED_HEADERS) captured.entries.firstOrNull { it.key.equals(name, true) }
-                ?.value?.takeIf { it.isNotBlank() }?.let { headers[name] = it }
-        } else {
-            headers["Referer"] = "$pageOrigin/"
-            headers["Origin"] = pageOrigin
+        captured?.forEach { (name, value) ->
+            val key = name.lowercase(Locale.ROOT)
+            if (name.matches(Regex("[A-Za-z0-9-]+")) &&
+                key !in BLOCKED_MEDIA_HEADERS && !key.startsWith("sec-") &&
+                value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) {
+                headers[name] = value
+            }
         }
-        if ("User-Agent" !in headers) headers["User-Agent"] = userAgent
-        if (cookie.isNotBlank()) headers["Cookie"] = cookie
+        if (headers.keys.none { it.equals("Referer", true) }) headers["Referer"] = "$pageOrigin/"
+        if (headers.keys.none { it.equals("Origin", true) }) headers["Origin"] = pageOrigin
+        if (headers.keys.none { it.equals("User-Agent", true) }) headers["User-Agent"] = userAgent
+        if (headers.keys.none { it.equals("Cookie", true) } && cookie.isNotBlank()) headers["Cookie"] = cookie
         return headers
     }
     fun hasMediaExtension(url: String): Boolean = mediaRank(url) < UNKNOWN_RANK
