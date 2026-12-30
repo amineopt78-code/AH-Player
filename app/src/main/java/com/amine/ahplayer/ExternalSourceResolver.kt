@@ -94,10 +94,11 @@ internal object ExternalSourceResolver {
         if (!isStreamWishHost(host) && !isVidHideHost(host)) {
             throw IllegalArgumentException("نطاق مشغل الفيديو غير مدعوم")
         }
+        val initialOrigin = page.scheme + "://" + page.host
         val response = request(
             page.toString(),
             "GET",
-            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$origin/")
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$initialOrigin/")
         )
         if (response.code == 403 || response.code == 503) {
             throw IllegalStateException("$host يرفض الطلب أو يعرض تحدي حماية (HTTP " + response.code + ")")
