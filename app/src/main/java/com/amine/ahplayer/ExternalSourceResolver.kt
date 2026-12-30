@@ -123,7 +123,7 @@ internal object ExternalSourceResolver {
             .replace("&amp;", "&")
         val candidates = LinkedHashSet<String>()
         val keyPattern = Regex("""["']?(hls4|hls2|hls3|hls|file|src)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        val priority = listOf("hls4", "hls2", "hls3", "hls", "file")
+        val priority = listOf("hls4", "hls2", "hls3", "hls", "file", "src")
         val found = keyPattern.findAll(combined).map {
             it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2]
         }.toList()
@@ -172,8 +172,11 @@ internal object ExternalSourceResolver {
                     val newHost = next.host.lowercase(Locale.ROOT)
                     val sameProvider = (isStreamWishHost(oldHost) && isStreamWishHost(newHost)) ||
                         (isVidHideHost(oldHost) && isVidHideHost(newHost))
-                    if (newHost != oldHost && !sameProvider) {
-                        throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف وغير موثوق")
+                    // StreamWish/VidHide commonly redirect the player page to a separate
+                    // public CDN. Accept only HTTPS media-file URLs, never arbitrary hosts.
+                    val publicMediaCdn = newHost != oldHost && isPublicMediaUrl(next)
+                    if (newHost != oldHost && !sameProvider && !publicMediaCdn) {
+                        throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف غير موثوق")
                     }
                     if (hop == 5) throw IllegalStateException("تجاوز المصدر عدد التحويلات المسموح")
                     current = next
@@ -261,6 +264,14 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط HTTPS غير صالح")
         }
         return uri
+    }
+
+    private fun isPublicMediaUrl(uri: URI): Boolean {
+        val host = uri.host.lowercase(Locale.ROOT)
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+            host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) || host.contains(":")) return false
+        val path = uri.path.lowercase(Locale.ROOT)
+        return path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".webm")
     }
 
     private fun isStreamWishHost(host: String): Boolean =
