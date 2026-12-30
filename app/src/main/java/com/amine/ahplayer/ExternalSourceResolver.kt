@@ -157,18 +157,11 @@ internal object ExternalSourceResolver {
                 val data = payload?.optJSONObject("data")
                     ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
                 val files = ArrayList<Pair<String, String>>()
-                val rootName = data.optString("name")
-                val rootLink = data.optString("link")
-                if (rootLink.startsWith("https://") &&
-                    rootName.lowercase(Locale.ROOT).matches(Regex(".*\\.(mp4|mkv|webm|m4v|mov|avi)$"))) {
-                    files.add(rootName to rootLink)
-                }
                 collectGoFileLinks(data.optJSONObject("children"), files, 0)
                 if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 val selected = files.maxByOrNull { qualityScore(it.first) }!!
                 // The account token authenticates the GoFile API request only.
-                // File links are signed CDN URLs; forwarding account credentials to
-                // store*.gofile.io can trigger HTTP 403/429 and is unnecessary.
+                // Signed CDN links must not receive account credentials.
                 return Result(
                     selected.second,
                     mapOf(
@@ -260,20 +253,31 @@ internal object ExternalSourceResolver {
         )
     }
 
-    private fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
-        if (children == null || depth > 3) return
+    internal fun collectGoFileLinks(children: JSONObject?, out: MutableList<Pair<String, String>>, depth: Int) {
+        if (children == null || depth > 8) return
         val keys = children.keys()
         while (keys.hasNext()) {
             val item = children.optJSONObject(keys.next()) ?: continue
-            val name = item.optString("name")
-            val link = item.optString("link")
-            val lower = name.lowercase(Locale.ROOT)
-            if (link.startsWith("https://") &&
-                lower.matches(Regex(".*\\.(mp4|mkv|webm|m4v|mov|avi)$")) &&
-                !lower.endsWith(".zip") && !lower.endsWith(".rar") && !lower.endsWith(".7z")) {
-                out.add(name to link)
+            val name = item.optString("name").trim()
+            val link = item.optString("link").ifBlank {
+                item.optString("directLink").ifBlank { item.optString("downloadUrl") }
+            }.trim()
+            val type = item.optString("type").lowercase(Locale.ROOT)
+            val mime = item.optString("mimetype").ifBlank { item.optString("mimeType") }
+                .lowercase(Locale.ROOT)
+            val filename = name.ifBlank {
+                runCatching { URI(link).path.substringAfterLast('/') }.getOrDefault("")
+            }.substringBefore('?').substringBefore('#')
+            val videoByName = Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(filename)
+            val isVideo = videoByName || mime.startsWith("video/")
+            val isFile = type.isBlank() || type == "file" || type == "video"
+            val safeLink = runCatching { safeHttps(link) }.getOrNull()
+            if (safeLink != null && isHost(safeLink.host.lowercase(Locale.ROOT), "gofile.io") &&
+                isFile && isVideo && out.none { it.second == safeLink.toString() }) {
+                out.add((name.ifBlank { filename.ifBlank { "video" } }) to safeLink.toString())
             }
-            collectGoFileLinks(item.optJSONObject("children"), out, depth + 1)
+            item.optJSONObject("children")?.let { collectGoFileLinks(it, out, depth + 1) }
         }
     }
 
