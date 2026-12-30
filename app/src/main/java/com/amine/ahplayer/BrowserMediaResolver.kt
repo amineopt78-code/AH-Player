@@ -28,6 +28,7 @@ internal object BrowserMediaResolver {
         suspendCancellableCoroutine { continuation ->
             val handler = Handler(Looper.getMainLooper())
             val candidates = LinkedHashSet<String>()
+            val visibleVideoCandidates = LinkedHashSet<String>()
             // shouldInterceptRequest runs off the main thread.
             val sentHeaders = ConcurrentHashMap<String, Map<String, String>>()
             val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
@@ -78,14 +79,19 @@ internal object BrowserMediaResolver {
                             val candidate = array.optString(i)
                             if (candidate.startsWith("https://", true) &&
                                 (PlaybackSupport.hasMediaExtension(candidate) || ExternalSourceResolver.supports(candidate) ||
-                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate))) candidates.add(candidate)
+                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate))) {
+                                visibleVideoCandidates.add(candidate)
+                                candidates.add(candidate)
+                            }
                         }
                     }
                     // Prefer an actual media request over an iframe/provider page.
                     // Provider pages are only parsed by the timeout fallback below, after
                     // Chromium has had time to execute their player scripts and request media.
+                    // Prefer the visible, metadata-ready video element over background
+                    // network requests, which can include preroll or banner advertisements.
                     val selected = PlaybackSupport.selectMediaCandidate(
-                        candidates.filter { candidate ->
+                        (if (visibleVideoCandidates.isNotEmpty()) visibleVideoCandidates else candidates).filter { candidate ->
                             if (PlaybackSupport.hasMediaExtension(candidate)) return@filter true
                             // StreamWish/VidHide CDNs often issue signed, extensionless
                             // media URLs. Keep these only when Chromium requested them
