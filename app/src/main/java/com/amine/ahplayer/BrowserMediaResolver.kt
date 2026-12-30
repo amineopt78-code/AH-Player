@@ -99,7 +99,22 @@ internal object BrowserMediaResolver {
                     // Provider pages are only parsed by the timeout fallback below, after
                     // Chromium has had time to execute their player scripts and request media.
                     val selected = PlaybackSupport.selectMediaCandidate(
-                        candidates.filter { PlaybackSupport.hasMediaExtension(it) }
+                        candidates.filter { candidate ->
+                            if (PlaybackSupport.hasMediaExtension(candidate)) return@filter true
+                            // StreamWish/VidHide CDNs often issue signed, extensionless
+                            // media URLs. Keep these only when Chromium requested them
+                            // as video/HLS, or when they use a GoFile download endpoint.
+                            val captured = sentHeaders[candidate]
+                            val accept = captured?.entries
+                                ?.firstOrNull { it.key.equals("Accept", true) }
+                                ?.value.orEmpty().lowercase()
+                            val path = runCatching { URI(candidate).path.orEmpty().lowercase() }
+                                .getOrDefault("")
+                            accept.contains("video/") ||
+                                accept.contains("application/vnd.apple.mpegurl") ||
+                                accept.contains("application/x-mpegurl") ||
+                                (path.contains("/download/") && candidate.contains("gofile", true))
+                        }
                     )
                     if (selected != null) {
                         val captured = sentHeaders[selected]
