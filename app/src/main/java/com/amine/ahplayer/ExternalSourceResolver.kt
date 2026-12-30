@@ -21,7 +21,7 @@ internal object ExternalSourceResolver {
 
     fun supports(input: String): Boolean {
         val host = runCatching { URI(input).host?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
-        return isHost(host, "gofile.io") || isHost(host, "streamwish.fun") || isHost(host, "vidhidepro.com")
+        return isHost(host, "gofile.io") || isStreamWishHost(host) || isVidHideHost(host)
     }
 
     fun resolve(input: String): Result {
@@ -29,7 +29,7 @@ internal object ExternalSourceResolver {
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
             isHost(host, "gofile.io") -> resolveGoFile(uri)
-            isHost(host, "streamwish.fun") || isHost(host, "vidhidepro.com") -> resolveStreamPage(uri)
+            isStreamWishHost(host) || isVidHideHost(host) -> resolveStreamPage(uri)
             else -> Result(uri.toString())
         }
     }
@@ -91,7 +91,7 @@ internal object ExternalSourceResolver {
 
     private fun resolveStreamPage(page: URI): Result {
         val host = page.host.lowercase(Locale.ROOT)
-        if (!isHost(host, "streamwish.fun") && !isHost(host, "vidhidepro.com")) {
+        if (!isStreamWishHost(host) && !isVidHideHost(host)) {
             throw IllegalArgumentException("نطاق مشغل الفيديو غير مدعوم")
         }
         val origin = page.scheme + "://" + page.host
@@ -232,6 +232,12 @@ internal object ExternalSourceResolver {
         }
         return uri
     }
+
+    private fun isStreamWishHost(host: String): Boolean =
+        Regex("""(^|\\.)streamwish\\.(fun|to|com|net|site|top|live)$""", RegexOption.IGNORE_CASE).matches(host)
+
+    private fun isVidHideHost(host: String): Boolean =
+        Regex("""(^|\\.)vidhide(pro)?\\.(com|net|site|to|me)$""", RegexOption.IGNORE_CASE).matches(host)
 
     private fun isHost(host: String, domain: String): Boolean =
         host == domain || host.endsWith(".$domain")
