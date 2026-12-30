@@ -54,30 +54,19 @@ internal object BrowserMediaResolver {
                 val js = """
                     (function(){
                       var a=[];
+                      // Never force playback during extraction: this can trigger an ad
+                      // player and make its media URL look like the requested episode.
                       document.querySelectorAll('video').forEach(function(v){
-                        if(v.paused){var p=v.play(); if(p&&p.catch)p.catch(function(){});}
+                        var box=v.getBoundingClientRect();
+                        var marker=((v.id||'')+' '+(v.className||'')+' '+(v.parentElement&&v.parentElement.id||'')+' '+(v.parentElement&&v.parentElement.className||'')).toLowerCase();
+                        if(box.width*box.height<12000 || /(^|[\\s_-])(ad|ads|advert|banner|preroll)([\\s_-]|$)/i.test(marker)) return;
                         var u=v.currentSrc||v.src;
-                        if(u && /^https:\/\//i.test(u)) a.push(u);
+                        if(u && /^https:\/\//i.test(u) && v.readyState>=1) a.push(u);
                         v.querySelectorAll('source').forEach(function(s){
                           var su=s.src||s.getAttribute('src');
                           if(su && /^https:\/\//i.test(su)) a.push(su);
                         });
                       });
-                      document.querySelectorAll('iframe').forEach(function(f){
-                        var u=f.src||f.getAttribute('src');
-                        if(u && /^https:\/\//i.test(u)) a.push(u);
-                      });
-                      // GoFile does not start the file request until its download control
-                      // is activated; merely observing the preview page is insufficient.
-                      if (/^(www\.)?gofile\.io$/i.test(location.hostname) &&
-                          !window.__azGofileDownloadTriggered) {
-                        var controls=Array.from(document.querySelectorAll('button,a,[role="button"]'));
-                        var download=controls.find(function(el){
-                          var label=((el.innerText||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'')).trim();
-                          return /download|download file|تحميل|تنزيل/i.test(label) && el.getClientRects().length;
-                        });
-                        if(download){window.__azGofileDownloadTriggered=true;download.click();}
-                      }
                       try { performance.getEntriesByType('resource').forEach(function(e){
                         if(/\.(m3u8|mp4|webm)(\?|$)/i.test(e.name)) a.push(e.name);
                       }); } catch(e){}
