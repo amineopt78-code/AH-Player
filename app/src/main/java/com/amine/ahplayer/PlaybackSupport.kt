@@ -28,7 +28,7 @@ internal object PlaybackSupport {
     /** Rebuilds Streamtape's signed get_video URL from its substring-obfuscated page script. */
     fun buildStreamTapeMediaUrl(html: String, origin: String): String? {
         val assignment = Regex(
-            """getElementById\\(['"](?:robot|ideoo|bot)link['"]\\)\\.innerHTML\\s*=\\s*['"]([^'"]*)['"]\\s*\\+\\s*\\(['"]([^'"]*)['"]\\)((?:\\s*\\.substring\\(\\d+\\))*)""",
+            """getElementById\(['"](?:robot|ideoo|bot)link['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*\(['"]([^'"]*)['"]\)((?:\s*\.substring\(\d+\))*)""",
             RegexOption.IGNORE_CASE
         ).findAll(html).toList().sortedBy { match ->
             when {
@@ -39,14 +39,14 @@ internal object PlaybackSupport {
         }.firstOrNull()
         var built = if (assignment != null) {
             var tail = assignment.groupValues[2]
-            Regex("""\\.substring\\((\\d+)\\)""").findAll(assignment.groupValues[3]).forEach { sub ->
+            Regex("""\.substring\((\d+)\)""").findAll(assignment.groupValues[3]).forEach { sub ->
                 val offset = sub.groupValues[1].toIntOrNull() ?: return@forEach
                 if (offset <= tail.length) tail = tail.substring(offset)
             }
             assignment.groupValues[1] + tail
         } else {
             Regex(
-                """getElementById\\(['"](?:robot|ideoo|bot)link['"]\\)\\.innerHTML\\s*=\\s*['"]([^'"]*get_video\\?[^'"]*)['"]""",
+                """getElementById\(['"](?:robot|ideoo|bot)link['"]\)\.innerHTML\s*=\s*['"]([^'"]*get_video\?[^'"]*)['"]""",
                 RegexOption.IGNORE_CASE
             ).find(html)?.groupValues?.get(1) ?: return null
         }
