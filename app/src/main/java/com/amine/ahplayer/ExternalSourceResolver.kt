@@ -371,31 +371,26 @@ internal object ExternalSourceResolver {
         ))
     }
 
-    /** Find signedVideoUrl even when the provider nests its payload several levels deep. */
+    /** Find the best available signed media URL across FireStream response variants. */
     internal fun extractSignedVideoUrl(value: Any?): String? {
+        val keys = listOf("signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url")
+        fun valid(candidate: String?): String? = candidate?.trim()?.takeIf {
+            it.startsWith("https://", true) && runCatching { safeHttps(it) }.isSuccess
+        }
         return when (value) {
             is JSONObject -> {
-                val direct = value.optString("signedVideoUrl").takeIf { it.startsWith("https://", true) }
+                val direct = keys.firstNotNullOfOrNull { key -> valid(value.optString(key).takeIf { value.has(key) }) }
                 direct ?: run {
-                    val keys = value.keys()
+                    val iterator = value.keys()
                     var found: String? = null
-                    while (keys.hasNext() && found == null) {
-                        found = extractSignedVideoUrl(value.opt(keys.next()))
-                    }
+                    while (iterator.hasNext() && found == null) found = extractSignedVideoUrl(value.opt(iterator.next()))
                     found
                 }
             }
-            is JSONArray -> {
-                var found: String? = null
-                for (index in 0 until value.length()) {
-                    if (found != null) break
-                    found = extractSignedVideoUrl(value.opt(index))
-                }
-                found
-            }
+            is JSONArray -> (0 until value.length()).firstNotNullOfOrNull { extractSignedVideoUrl(value.opt(it)) }
             is Map<*, *> -> {
-                val direct = value["signedVideoUrl"] as? String
-                direct?.takeIf { it.startsWith("https://", true) } ?: value.values.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
+                val direct = keys.firstNotNullOfOrNull { key -> valid(value[key] as? String) }
+                direct ?: value.values.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
             }
             is Iterable<*> -> value.firstNotNullOfOrNull { extractSignedVideoUrl(it) }
             else -> null
