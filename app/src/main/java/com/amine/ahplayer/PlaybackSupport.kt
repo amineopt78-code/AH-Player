@@ -23,6 +23,14 @@ internal object PlaybackSupport {
         return digest.joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xff) }
     }
 
+    fun isMediaResponse(contentType: String, currentHost: String, previousHost: String): Boolean {
+        val type = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+        return type.startsWith("video/") ||
+            type in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml") ||
+            (type == "application/octet-stream" && currentHost.isNotBlank() &&
+                previousHost.isNotBlank() && !currentHost.equals(previousHost, ignoreCase = true))
+    }
+
     fun mergeHeaders(base: Map<String, String>, override: Map<String, String>): Map<String, String> {
         val merged = base.filterKeys { key -> override.keys.none { it.equals(key, true) } }
         return merged + override
