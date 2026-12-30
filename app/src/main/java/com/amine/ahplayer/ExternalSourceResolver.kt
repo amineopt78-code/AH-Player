@@ -376,7 +376,7 @@ internal object ExternalSourceResolver {
     }
 
     private fun isStreamTapeHost(host: String): Boolean =
-        Regex("""(^|\\.)(streamtape\\.(com|to|net|xyz|cc)|strtape\\.cloud)$""", RegexOption.IGNORE_CASE).matches(host)
+        Regex("""(^|\.)(streamtape\.(com|to|net|xyz|cc)|strtape\.cloud)$""", RegexOption.IGNORE_CASE).matches(host)
 
     private fun isStreamWishHost(host: String): Boolean =
         Regex("""(^|\.)(streamwish\.(fun|to|com|net|site|top|live|xyz|one)|swhoi\.com|swdyu\.com)$""", RegexOption.IGNORE_CASE).matches(host)
