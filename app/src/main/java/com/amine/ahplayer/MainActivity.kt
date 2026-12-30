@@ -227,7 +227,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         ExternalSourceResolver.resolve(request.url, context.applicationContext)
                     }
                 }
-                apiResult.getOrElse { BrowserMediaResolver.resolve(context, request.url) }
+                apiResult.getOrElse { throw it }
             } else if (ExternalSourceResolver.requiresBrowser(request.url)) {
                 BrowserMediaResolver.resolve(context, request.url)
             } else withContext(Dispatchers.IO) {
