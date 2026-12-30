@@ -29,6 +29,12 @@ internal object ExternalSourceResolver {
         return goFileSharePage || isStreamWishHost(host) || isVidHideHost(host)
     }
 
+    fun requiresBrowser(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        return isStreamWishHost(host) || isVidHideHost(host)
+    }
+
     fun resolve(input: String): Result {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
