@@ -126,7 +126,7 @@ internal object ExternalSourceResolver {
         // GoFile rotates its website-token input every four hours. Retry the
         // previous bucket once in case the device clock crossed a bucket boundary.
         for (windowOffset in listOf(0, -1)) {
-            var response = request(
+            var response = requestWithRateLimitRetry(
                 "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&maxdepth=4&sortField=createTime&sortDirection=-1",
                 "GET",
                 goFileHeaders(token, windowOffset)
@@ -136,7 +136,7 @@ internal object ExternalSourceResolver {
 
             if (response.code == 401 || response.code == 403 || status == "error-token") {
                 token = getGoFileToken(context, forceRefresh = true)
-                response = request(
+                response = requestWithRateLimitRetry(
                     "https://api.gofile.io/contents/$contentId?page=1&pageSize=1000&maxdepth=4&sortField=createTime&sortDirection=-1",
                     "GET",
                     goFileHeaders(token, windowOffset)
@@ -210,7 +210,7 @@ internal object ExternalSourceResolver {
                 cachedGoFileToken = null
                 goFileTokenExpiresAt = 0L
             }
-            val account = request(
+            val account = requestWithRateLimitRetry(
                 "https://api.gofile.io/accounts",
                 "POST",
                 mapOf(
@@ -388,6 +388,21 @@ internal object ExternalSourceResolver {
         val finalUrl: String,
         val contentType: String
     )
+
+    // GoFile can briefly rate-limit guest-session creation and content lookup.
+    // Retry only HTTP 429 with bounded delays; do not create repeated sessions on other errors.
+    private fun requestWithRateLimitRetry(url: String, method: String, headers: Map<String, String>): HttpReply {
+        var reply = request(url, method, headers)
+        for (delayMs in listOf(1_500L, 3_500L)) {
+            if (reply.code != 429) return reply
+            try { Thread.sleep(delayMs) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("تم إلغاء انتظار GoFile بعد تحديد الطلبات")
+            }
+            reply = request(url, method, headers)
+        }
+        return reply
+    }
 
     private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
         var current = safeHttps(url)
