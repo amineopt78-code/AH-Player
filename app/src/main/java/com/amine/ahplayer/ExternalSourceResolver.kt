@@ -117,6 +117,20 @@ internal object ExternalSourceResolver {
         val finalPage = safeHttps(response.finalUrl)
         val origin = finalPage.scheme + "://" + finalPage.host
 
+        // Some mirrors redirect the share page directly to a CDN media URL.
+        // request() already validates that cross-host redirects are HTTPS and point
+        // to a public media path; return that URL instead of trying to parse video bytes as HTML.
+        if (isPublicMediaUrl(finalPage)) {
+            return Result(
+                finalPage.toString(),
+                mapOf(
+                    "User-Agent" to USER_AGENT,
+                    "Referer" to "$initialOrigin/",
+                    "Origin" to initialOrigin
+                )
+            )
+        }
+
         val combined = unpackPackedScripts(response.body)
             .replace("\\/", "/")
             .replace("\\u0026", "&")
