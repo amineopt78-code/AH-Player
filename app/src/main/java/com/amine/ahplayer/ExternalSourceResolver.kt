@@ -403,10 +403,12 @@ internal object ExternalSourceResolver {
                         val raw = candidate.trim()
                         if ((raw.startsWith("{") && raw.endsWith("}")) ||
                             (raw.startsWith("[") && raw.endsWith("]"))) {
-                            runCatching {
-                                if (raw.startsWith("{")) nestedUrl(JSONObject(raw), depth + 1)
-                                else nestedUrl(JSONArray(raw), depth + 1)
-                            }.getOrNull()
+                            val decoded = raw
+                                .replace("\\/", "/")
+                                .replace("\\u0026", "&")
+                                .replace("\\u003d", "=")
+                                .replace("\\u003a", ":")
+                            valid(Regex("""https://[^"\\\\\\s]+""", RegexOption.IGNORE_CASE).find(decoded)?.value)
                         } else null
                     }
                 }
