@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -53,6 +54,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -179,7 +181,15 @@ private fun PlayerScreen(request: PlaybackRequest) {
             .apply {
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        playbackError = error.message ?: "تعذر تشغيل الحلقة"
+                        val http = generateSequence(error.cause) { it.cause }
+                            .filterIsInstance<HttpDataSource.HttpDataSourceException>().firstOrNull()
+                        val details = PlaybackSupport.describeFailure(
+                            error.errorCodeName,
+                            (http as? HttpDataSource.InvalidResponseCodeException)?.responseCode,
+                            http?.dataSpec?.uri?.toString() ?: currentMediaItem?.localConfiguration?.uri?.toString()
+                        )
+                        Log.w("AHPlayer", "Playback failed: $details (${error.cause?.javaClass?.simpleName})")
+                        playbackError = "تعذر تشغيل الحلقة\n$details"
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -226,7 +236,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     else -> ExternalSourceResolver.Result(request.url)
                 }
             }
-            httpFactory.setDefaultRequestProperties(requestHeaders + resolution.headers)
+            httpFactory.setDefaultRequestProperties(PlaybackSupport.mergeHeaders(requestHeaders, resolution.headers))
             val resolvedUrl = resolution.url
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
             val subtitleUri = when {

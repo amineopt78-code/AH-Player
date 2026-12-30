@@ -1,0 +1,37 @@
+package com.amine.ahplayer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class PlaybackSupportTest {
+    @Test fun resolvedHeadersReplaceIntentHeadersIgnoringCase() {
+        val merged = PlaybackSupport.mergeHeaders(mapOf("referer" to "https://app.example/", "X-Keep" to "1"), mapOf("Referer" to "https://player.example/"))
+        assertEquals(mapOf("X-Keep" to "1", "Referer" to "https://player.example/"), merged)
+    }
+    @Test fun directSourcesKeepTheirHeaders() {
+        val base = mapOf("User-Agent" to "ua", "Referer" to "https://app.example/")
+        assertEquals(base, PlaybackSupport.mergeHeaders(base, emptyMap()))
+    }
+    @Test fun capturedBrowserHeadersAreForwardedWithoutRange() {
+        val headers = PlaybackSupport.mediaHeaders(mapOf("referer" to "https://frame.example/", "Range" to "bytes=0-", "User-Agent" to "wv"), "fallback", "https://page.example", "a=1")
+        assertEquals(mapOf("Referer" to "https://frame.example/", "User-Agent" to "wv", "Cookie" to "a=1"), headers)
+    }
+    @Test fun fallbackRefererAndOriginDescribeTheFinalPage() {
+        val headers = PlaybackSupport.mediaHeaders(null, "ua", "https://mirror.example", "")
+        assertEquals("https://mirror.example/", headers["Referer"])
+        assertEquals("https://mirror.example", headers["Origin"])
+        assertEquals("ua", headers["User-Agent"])
+        assertNull(headers["Cookie"])
+    }
+    @Test fun hlsWinsOverEarlierMp4AndUnknownUrls() {
+        val selected = PlaybackSupport.selectMediaCandidate(listOf("blob:https://page.example/1", "https://ads.example/clip", "https://ads.example/preview.mp4", "https://cdn.example/master.m3u8?t=1"))
+        assertEquals("https://cdn.example/master.m3u8?t=1", selected)
+    }
+    @Test fun unusableCandidatesAreIgnored() {
+        assertNull(PlaybackSupport.selectMediaCandidate(listOf("blob:x", "http://cdn.example/a.m3u8", "https://localhost/a.m3u8")))
+    }
+    @Test fun failureDescriptionHidesPathAndToken() {
+        assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS • HTTP 403 • cdn.example", PlaybackSupport.describeFailure("ERROR_CODE_IO_BAD_HTTP_STATUS", 403, "https://cdn.example/secret/a.m3u8?token=abc"))
+    }
+}

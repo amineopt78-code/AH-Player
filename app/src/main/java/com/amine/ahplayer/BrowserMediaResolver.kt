@@ -7,12 +7,13 @@ import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import java.net.URI
-import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -24,6 +25,8 @@ internal object BrowserMediaResolver {
         suspendCancellableCoroutine { continuation ->
             val handler = Handler(Looper.getMainLooper())
             val candidates = LinkedHashSet<String>()
+            // shouldInterceptRequest runs off the main thread.
+            val sentHeaders = ConcurrentHashMap<String, Map<String, String>>()
             val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
             val view = WebView(context.applicationContext)
             var done = false
@@ -62,22 +65,14 @@ internal object BrowserMediaResolver {
                         val array = JSONArray(raw ?: "[]")
                         for (i in 0 until array.length()) candidates.add(array.optString(i))
                     }
-                    val selected = candidates.firstOrNull { candidate ->
-                        if (!candidate.startsWith("https://", true)) false
-                        else runCatching {
-                            val uri = URI(candidate)
-                            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-                            host.isNotBlank() && host != "localhost" && host != "127.0.0.1"
-                        }.getOrDefault(false)
-                    }
+                    val selected = PlaybackSupport.selectMediaCandidate(candidates)
                     if (selected != null) {
-                        val cookie = cookieManager.getCookie(selected).orEmpty()
-                        val headers = buildMap {
-                            put("User-Agent", view.settings.userAgentString)
-                            put("Referer", pageUrl)
-                            put("Origin", origin)
-                            if (cookie.isNotBlank()) put("Cookie", cookie)
-                        }
+                        val headers = PlaybackSupport.mediaHeaders(
+                            captured = sentHeaders[selected],
+                            userAgent = view.settings.userAgentString,
+                            pageOrigin = origin,
+                            cookie = cookieManager.getCookie(selected).orEmpty()
+                        )
                         finish(ExternalSourceResolver.Result(selected, headers), null)
                     } else {
                         handler.postAtTime({ inspect() }, view, SystemClock.uptimeMillis() + 800L)
@@ -103,10 +98,16 @@ internal object BrowserMediaResolver {
                     inspect()
                 }
 
+                override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url.toString()
+                    if (PlaybackSupport.hasMediaExtension(url)) {
+                        sentHeaders[url] = HashMap(request.requestHeaders)
+                    }
+                    return null // observe only; Chromium performs the request unchanged
+                }
+
                 override fun onLoadResource(v: WebView, url: String) {
-                    val path = url.substringBefore('?').lowercase(Locale.ROOT)
-                    if (url.startsWith("https://", true) &&
-                        (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".webm"))) {
+                    if (url.startsWith("https://", true) && PlaybackSupport.hasMediaExtension(url)) {
                         candidates.add(url)
                     }
                 }
