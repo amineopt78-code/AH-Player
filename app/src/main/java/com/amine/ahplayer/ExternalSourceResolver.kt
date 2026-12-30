@@ -35,7 +35,7 @@ internal object ExternalSourceResolver {
         val goFileSharePage = host == "gofile.io" &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
         val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+(?:/[^/]+)?/?$"))
-        return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host)
+        return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
     }
 
     fun isStreamTapeMediaUrl(input: String): Boolean {
@@ -86,7 +86,7 @@ internal object ExternalSourceResolver {
         )
     }
 
-    fun isGoFileSharePage(input: String): Boolean {
+    fun isFireStreamPage(input: String): Boolean {\n        val uri = runCatching { URI(input) }.getOrNull() ?: return false\n        return isFireStreamHost(uri.host?.lowercase(Locale.ROOT).orEmpty()) &&\n            uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$"))\n    }\n\n    fun isGoFileSharePage(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         return isHost(uri.host?.lowercase(Locale.ROOT).orEmpty(), "gofile.io") &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
@@ -98,7 +98,7 @@ internal object ExternalSourceResolver {
         // GoFile is resolved through its guest API first; MainActivity falls back
         // to Chromium only if the API is unavailable for this share.
         // FireStream exposes signed media only after its player scripts run.
-        return isStreamWishHost(host) || isVidHideHost(host) || isFireStreamHost(host)
+        return isStreamWishHost(host) || isVidHideHost(host)
     }
 
     fun resolve(input: String, context: Context? = null): Result {
@@ -310,6 +310,59 @@ internal object ExternalSourceResolver {
         )
     }
 
+    /** Resolve FireStream using the embed page's token blob and signed-media endpoint. */
+    private fun resolveFireStream(page: URI): Result {
+        val host = page.host.lowercase(Locale.ROOT)
+        if (!isFireStreamHost(host)) throw IllegalArgumentException("رابط FireStream غير صالح")
+        val id = Regex("^/(?:d|e)/([A-Za-z0-9_-]+)/?$").find(page.path)?.groupValues?.get(1)
+            ?: throw IllegalArgumentException("رابط FireStream لا يحتوي معرّف الفيديو")
+        val embedUrl = "https://firestream.to/e/$id?parent_ref="
+        val pageResponse = request(embedUrl, "GET", mapOf(
+            "User-Agent" to USER_AGENT,
+            "Accept" to "text/html,application/xhtml+xml",
+            "Referer" to "https://firestream.to/"
+        ))
+        if (pageResponse.code !in 200..299) {
+            throw IllegalStateException("تعذر فتح صفحة FireStream (HTTP ${pageResponse.code})")
+        }
+        val blob = Regex("""(?is)<[^>]*\bid=["']token-blob["'][^>]*>(.*?)</[^>]+>""")
+            .find(pageResponse.body)?.groupValues?.get(1)?.trim().orEmpty()
+        if (blob.isBlank()) throw IllegalStateException("صفحة FireStream لم تُرجع token-blob")
+        val apiResponse = request(
+            "https://firestream.to/api/videos/$id/resolve",
+            "POST",
+            mapOf(
+                "User-Agent" to USER_AGENT,
+                "Accept" to "application/json",
+                "Content-Type" to "application/json",
+                "Origin" to "https://firestream.to",
+                "Referer" to embedUrl
+            ),
+            JSONObject().put("blob", blob).toString()
+        )
+        if (apiResponse.code !in 200..299) {
+            throw IllegalStateException("رفض FireStream طلب حل الفيديو (HTTP ${apiResponse.code})")
+        }
+        val payload = runCatching { JSONObject(apiResponse.body) }.getOrNull()
+        val signedUrl = sequenceOf(
+            payload?.optString("signedVideoUrl").orEmpty(),
+            payload?.optJSONObject("result")?.optString("signedVideoUrl").orEmpty(),
+            payload?.optJSONObject("data")?.optString("signedVideoUrl").orEmpty()
+        ).firstOrNull { it.startsWith("https://", true) }.orEmpty()
+        if (signedUrl.isBlank()) {
+            val reason = payload?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: payload?.optString("error")?.takeIf { it.isNotBlank() }
+                ?: "لم يُرجع الخادم رابط فيديو صالحاً"
+            throw IllegalStateException("تعذر حل فيديو FireStream: $reason")
+        }
+        val mediaUri = safeHttps(signedUrl)
+        return Result(mediaUri.toString(), mapOf(
+            "User-Agent" to USER_AGENT,
+            "Referer" to embedUrl,
+            "Origin" to "https://firestream.to"
+        ))
+    }
+
     private fun resolveStreamPage(page: URI): Result {
         val host = page.host.lowercase(Locale.ROOT)
         if (!isStreamWishHost(host) && !isVidHideHost(host)) {
@@ -404,7 +457,7 @@ internal object ExternalSourceResolver {
         return reply
     }
 
-    private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
+    private fun request(url: String, method: String, headers: Map<String, String>, body: String? = null): HttpReply {
         var current = safeHttps(url)
         val visited = HashSet<String>()
         var previousHost = current.host
@@ -424,6 +477,11 @@ internal object ExternalSourceResolver {
                     if (!crossHost || !name.equals("Authorization", true) && !name.equals("Cookie", true)) {
                         connection.setRequestProperty(name, value)
                     }
+                }
+                if (body != null) {
+                    if (hop > 0) throw IllegalStateException("رفض تحويل طلب POST الخاص بالمصدر")
+                    connection.doOutput = true
+                    connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
                 }
                 val code = connection.responseCode
                 if (code in 300..399) {
