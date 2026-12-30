@@ -28,13 +28,14 @@ internal object PlaybackSupport {
     /** Rebuilds Streamtape's signed get_video URL from its substring-obfuscated page script. */
     fun buildStreamTapeMediaUrl(html: String, origin: String): String? {
         val assignment = Regex(
-            """getElementById\(['"](?:robot|ideoo|bot)link['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*\(['"]([^'"]*)['"]\)((?:\s*\.substring\(\d+\))*)""",
+            """getElementById\(['"](?:robot|norobot|ideoo|bot)link['"]\)\.innerHTML\s*=\s*['"]([^'"]*)['"]\s*\+\s*\(['"]([^'"]*)['"]\)((?:\s*\.substring\(\d+\))*)""",
             RegexOption.IGNORE_CASE
         ).findAll(html).toList().sortedBy { match ->
             when {
                 match.value.contains("robotlink", true) -> 0
-                match.value.contains("ideoo", true) -> 1
-                else -> 2
+                match.value.contains("norobotlink", true) -> 1
+                match.value.contains("ideoo", true) -> 2
+                else -> 3
             }
         }.firstOrNull()
         var built = if (assignment != null) {
