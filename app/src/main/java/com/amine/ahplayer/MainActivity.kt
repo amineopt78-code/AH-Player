@@ -218,7 +218,17 @@ private fun PlayerScreen(request: PlaybackRequest) {
         playbackError = null
         try {
             val sourceHost = Uri.parse(request.url).host.orEmpty().lowercase()
-            val resolution = if (ExternalSourceResolver.requiresBrowser(request.url)) {
+            val resolution = if (ExternalSourceResolver.isGoFileSharePage(request.url)) {
+                // Try the GoFile API first (dynamic website token + guest account).
+                // If GoFile blocks the API or changes its response, retain the WebView
+                // download flow as a fallback rather than failing the episode outright.
+                val apiResult = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                    }
+                }
+                apiResult.getOrElse { BrowserMediaResolver.resolve(context, request.url) }
+            } else if (ExternalSourceResolver.requiresBrowser(request.url)) {
                 BrowserMediaResolver.resolve(context, request.url)
             } else withContext(Dispatchers.IO) {
                 val host = sourceHost
