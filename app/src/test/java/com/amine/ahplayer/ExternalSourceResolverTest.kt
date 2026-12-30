@@ -35,6 +35,20 @@ class ExternalSourceResolverTest {
         assertEquals("https://cdn.example/video.mp4", ExternalSourceResolver.extractSignedVideoUrl(payload))
     }
 
+    @Test fun fireStreamUsesAvailableFallbackSignedUrlFields() {
+        assertEquals("https://cdn.example/main.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(mapOf("signedVideoUrl" to "https://cdn.example/main.mp4", "signedVideoSdUrl" to "https://cdn.example/sd.mp4")))
+        assertEquals("https://cdn.example/mp4.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(mapOf("signedVideoUrl" to "", "signedVideoMp4Url" to "https://cdn.example/mp4.mp4")))
+        assertEquals("https://cdn.example/sd-mp4.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(mapOf("signedVideoSdMp4Url" to "https://cdn.example/sd-mp4.mp4")))
+    }
+
+    @Test fun fireStreamRejectsNonHttpsAndBlankFallbackUrls() {
+        assertEquals(null, ExternalSourceResolver.extractSignedVideoUrl(mapOf(
+            "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
+    }
+
     @Test fun unrelatedHostsDoNotEnterProviderFallback() {
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://example.com/video.mp4"))
         assertFalse(ExternalSourceResolver.isStreamWishOrVidHidePage("https://gofile.io/d/abc"))
