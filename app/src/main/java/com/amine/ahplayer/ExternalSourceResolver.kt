@@ -157,7 +157,7 @@ internal object ExternalSourceResolver {
                 val data = payload?.optJSONObject("data")
                     ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
                 val files = ArrayList<Pair<String, String>>()
-                collectGoFileLinks(data.optJSONObject("children"), files, 0)
+                collectGoFileLinks(JSONObject().put("root", data), files, 0)
                 if (files.isEmpty()) throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 val selected = files.maxByOrNull { qualityScore(it.first) }!!
                 // The account token authenticates the GoFile API request only.
