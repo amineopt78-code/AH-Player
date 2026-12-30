@@ -1,5 +1,6 @@
 package com.amine.ahplayer
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -70,11 +71,11 @@ internal object ExternalSourceResolver {
         return isStreamWishHost(host) || isVidHideHost(host)
     }
 
-    fun resolve(input: String): Result {
+    fun resolve(input: String, context: Context? = null): Result {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri)
+            host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
             isStreamTapeHost(host) -> resolveStreamTape(uri)
@@ -83,7 +84,7 @@ internal object ExternalSourceResolver {
         }
     }
 
-    private fun resolveGoFile(page: URI): Result {
+    private fun resolveGoFile(page: URI, context: Context?): Result {
         if (!isHost(page.host.lowercase(Locale.ROOT), "gofile.io") ||
             !page.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))) {
             throw IllegalArgumentException("رابط GoFile غير صالح")
@@ -91,7 +92,7 @@ internal object ExternalSourceResolver {
         val contentId = page.path.trimEnd('/').substringAfterLast('/')
         // Reuse the account token instead of creating a new GoFile account on every play.
         // Refresh once when GoFile invalidates an expired token.
-        var token = getGoFileToken()
+        var token = getGoFileToken(context)
         var headers = goFileHeaders(token)
         var content = request(
             "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
@@ -99,7 +100,7 @@ internal object ExternalSourceResolver {
             headers
         )
         if (content.code == 401 || content.code == 403) {
-            token = getGoFileToken(forceRefresh = true)
+            token = getGoFileToken(context, forceRefresh = true)
             headers = goFileHeaders(token)
             content = request(
                 "https://api.gofile.io/contents/" + contentId + "?wt=" + GOFILE_WEBSITE_TOKEN,
@@ -125,15 +126,34 @@ internal object ExternalSourceResolver {
         )
     }
 
-    private fun getGoFileToken(forceRefresh: Boolean = false): String {
+    private fun getGoFileToken(context: Context?, forceRefresh: Boolean = false): String {
+        val prefs = context?.getSharedPreferences("ah_player_gofile_session", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             cachedGoFileToken?.takeIf { now < goFileTokenExpiresAt }?.let { return it }
+            val savedToken = prefs?.getString("account_token", null)
+            val savedExpiry = prefs?.getLong("expires_at", 0L) ?: 0L
+            if (!savedToken.isNullOrBlank() && now < savedExpiry) {
+                cachedGoFileToken = savedToken
+                goFileTokenExpiresAt = savedExpiry
+                return savedToken
+            }
         }
         return synchronized(goFileTokenLock) {
             val lockedNow = System.currentTimeMillis()
             if (!forceRefresh) {
                 cachedGoFileToken?.takeIf { lockedNow < goFileTokenExpiresAt }?.let { return@synchronized it }
+                val savedToken = prefs?.getString("account_token", null)
+                val savedExpiry = prefs?.getLong("expires_at", 0L) ?: 0L
+                if (!savedToken.isNullOrBlank() && lockedNow < savedExpiry) {
+                    cachedGoFileToken = savedToken
+                    goFileTokenExpiresAt = savedExpiry
+                    return@synchronized savedToken
+                }
+            } else {
+                prefs?.edit()?.remove("account_token")?.remove("expires_at")?.apply()
+                cachedGoFileToken = null
+                goFileTokenExpiresAt = 0L
             }
             val account = request(
                 "https://api.gofile.io/accounts",
@@ -145,8 +165,10 @@ internal object ExternalSourceResolver {
             }
             val token = JSONObject(account.body).optJSONObject("data")?.optString("token").orEmpty()
             if (token.isBlank()) throw IllegalStateException("لم يُرجع GoFile رمز جلسة صالحاً")
+            val expiresAt = System.currentTimeMillis() + GOFILE_TOKEN_TTL_MS
             cachedGoFileToken = token
-            goFileTokenExpiresAt = System.currentTimeMillis() + GOFILE_TOKEN_TTL_MS
+            goFileTokenExpiresAt = expiresAt
+            prefs?.edit()?.putString("account_token", token)?.putLong("expires_at", expiresAt)?.apply()
             token
         }
     }
