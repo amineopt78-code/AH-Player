@@ -44,6 +44,17 @@ class ExternalSourceResolverTest {
             ExternalSourceResolver.extractSignedVideoUrl(mapOf("signedVideoSdMp4Url" to "https://cdn.example/sd-mp4.mp4")))
     }
 
+    @Test fun fireStreamExtractsNestedAndSerializedSignedUrlValues() {
+        assertEquals("https://cdn.example/nested.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(mapOf(
+                "signedVideoUrl" to mapOf("url" to "https://cdn.example/nested.mp4")
+            )))
+        assertEquals("https://cdn.example/serialized.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(
+                """{"signedVideoMp4Url":"{\\"url\\":\\"https://cdn.example/serialized.mp4\\"}"}"""
+            ))
+    }
+
     @Test fun fireStreamRejectsNonHttpsAndBlankFallbackUrls() {
         assertEquals(null, ExternalSourceResolver.extractSignedVideoUrl(mapOf(
             "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
