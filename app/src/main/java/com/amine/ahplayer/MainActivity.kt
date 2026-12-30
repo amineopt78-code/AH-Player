@@ -227,7 +227,20 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         ExternalSourceResolver.resolve(request.url, context.applicationContext)
                     }
                 }
-                apiResult.getOrElse { throw it }
+                apiResult.getOrElse { apiError ->
+                    // The API endpoint can reject guest sessions or rate-limit them.
+                    // The GoFile page still exposes the ordinary browser download flow;
+                    // use Chromium to capture its actual download URL instead of ending
+                    // playback after an API 401/429.
+                    runCatching {
+                        BrowserMediaResolver.resolve(context.applicationContext, request.url)
+                    }.getOrElse { browserError ->
+                        throw IllegalStateException(
+                            "تعذر GoFile عبر API (" + apiError.message + ") وكذلك عبر صفحة التنزيل (" + browserError.message + ")",
+                            browserError
+                        )
+                    }
+                }
             } else if (ExternalSourceResolver.requiresBrowser(request.url)) {
                 BrowserMediaResolver.resolve(context, request.url)
             } else withContext(Dispatchers.IO) {
