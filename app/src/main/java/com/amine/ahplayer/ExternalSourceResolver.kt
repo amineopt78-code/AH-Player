@@ -94,7 +94,6 @@ internal object ExternalSourceResolver {
         if (!isStreamWishHost(host) && !isVidHideHost(host)) {
             throw IllegalArgumentException("نطاق مشغل الفيديو غير مدعوم")
         }
-        val origin = page.scheme + "://" + page.host
         val response = request(
             page.toString(),
             "GET",
@@ -104,6 +103,8 @@ internal object ExternalSourceResolver {
             throw IllegalStateException("$host يرفض الطلب أو يعرض تحدي حماية (HTTP " + response.code + ")")
         }
         if (response.code !in 200..299) throw IllegalStateException("تعذر فتح صفحة $host (HTTP " + response.code + ")")
+        val finalPage = safeHttps(response.finalUrl)
+        val origin = finalPage.scheme + "://" + finalPage.host
 
         val combined = unpackPackedScripts(response.body)
             .replace("\\/", "/")
@@ -137,26 +138,44 @@ internal object ExternalSourceResolver {
         throw IllegalStateException("لم يُعثر على رابط فيديو مباشر في صفحة $host")
     }
 
-    private data class HttpReply(val code: Int, val body: String)
+    private data class HttpReply(val code: Int, val body: String, val finalUrl: String)
 
     private fun request(url: String, method: String, headers: Map<String, String>): HttpReply {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.requestMethod = method
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.setRequestProperty("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
-            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-            val code = connection.responseCode
-            if (code in 300..399) throw IllegalStateException("أعاد المصدر تحويلاً غير متوقع (HTTP " + code + ")")
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = if (stream == null) "" else stream.use { readLimited(it) }
-            return HttpReply(code, body)
-        } finally {
-            connection.disconnect()
+        var current = safeHttps(url)
+        repeat(6) { hop ->
+            val connection = current.toURL().openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = method
+                connection.connectTimeout = TIMEOUT_MS
+                connection.readTimeout = 30_000
+                connection.setRequestProperty("User-Agent", USER_AGENT)
+                connection.setRequestProperty("Accept-Language", "ar,en-US;q=0.9,en;q=0.8")
+                headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("أعاد المصدر تحويلاً بلا عنوان")
+                    val next = safeHttps(current.resolve(location).toString())
+                    val oldHost = current.host.lowercase(Locale.ROOT)
+                    val newHost = next.host.lowercase(Locale.ROOT)
+                    val sameProvider = (isStreamWishHost(oldHost) && isStreamWishHost(newHost)) ||
+                        (isVidHideHost(oldHost) && isVidHideHost(newHost))
+                    if (newHost != oldHost && !sameProvider) {
+                        throw IllegalStateException("رفض تحويل المصدر إلى نطاق مختلف وغير موثوق")
+                    }
+                    if (hop == 5) throw IllegalStateException("تجاوز المصدر عدد التحويلات المسموح")
+                    current = next
+                    return@repeat
+                }
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = if (stream == null) "" else stream.use { readLimited(it) }
+                return HttpReply(code, body, current.toString())
+            } finally {
+                connection.disconnect()
+            }
         }
+        throw IllegalStateException("تعذر إكمال تحويلات المصدر")
     }
 
     private fun readLimited(input: java.io.InputStream): String {
