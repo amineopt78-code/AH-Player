@@ -5,6 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaybackSupportTest {
+    @Test fun goFileWebsiteTokenMatchesSha256InputContract() {
+        val token = PlaybackSupport.generateGoFileWebsiteToken(
+            accountToken = "account-token",
+            timeWindow = 12345L,
+            userAgent = "Mozilla/5.0 (Test)",
+            language = "en-US",
+            salt = "12af056dacea0b"
+        )
+        assertEquals(
+            "ccea7b547320f6b211278a8ae217a48dc59cc144ed2bb68e74ce1629566faebb",
+            token
+        )
+    }
+
     @Test fun resolvedHeadersReplaceIntentHeadersIgnoringCase() {
         val merged = PlaybackSupport.mergeHeaders(mapOf("referer" to "https://app.example/", "X-Keep" to "1"), mapOf("Referer" to "https://player.example/"))
         assertEquals(mapOf("X-Keep" to "1", "Referer" to "https://player.example/"), merged)
