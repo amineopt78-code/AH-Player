@@ -25,6 +25,13 @@ import kotlin.coroutines.resumeWithException
 internal object BrowserMediaResolver {
     private const val MAX_WAIT_MS = 22_000L
 
+    private fun isGoFileDownload(candidate: String): Boolean = runCatching {
+        val uri = URI(candidate)
+        uri.scheme.equals("https", true) &&
+            uri.host.orEmpty().lowercase().endsWith(".gofile.io") &&
+            uri.path.orEmpty().contains("/download/", ignoreCase = true)
+    }.getOrDefault(false)
+
     /**
      * Verify the exact GoFile URL Chromium requested before giving it to Media3.
      * A short byte-range read distinguishes an MP4 response from a 200 HTML/JSON
