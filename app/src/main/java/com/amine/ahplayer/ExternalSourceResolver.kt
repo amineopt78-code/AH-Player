@@ -41,7 +41,7 @@ internal object ExternalSourceResolver {
         return goFileSharePage || goFileDirectLink || streamTapePage || isMegaEmbedUrl(input) || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
     }
 
-    /** MEGA file/embed links carry the decryption key in the URL fragment. */
+    /** Recognize MEGA file/embed URLs with a decryption key in the fragment. */
     fun isMegaEmbedUrl(input: String): Boolean {
         val uri = runCatching { URI(input) }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
@@ -758,8 +758,7 @@ internal object ExternalSourceResolver {
                 val token = radixToken(index, radix)
                 unpacked = unpacked.replace(Regex("\\b" + Pattern.quote(token) + "\\b"), word)
             }
-            output.append('
-').append(unpacked)
+            output.append('\n').append(unpacked)
         }
         return output.toString()
     }
