@@ -177,7 +177,7 @@ internal object ExternalSourceResolver {
                 }
                 val downloadType = download.contentType.lowercase(Locale.ROOT)
                 val hasVideoExtension = PlaybackSupport.hasMediaExtension(download.finalUrl) ||
-                    Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)(?:$|[?#])""", RegexOption.IGNORE_CASE)
+                    Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)(?:$|[?#])""", RegexOption.IGNORE_CASE)
                         .containsMatchIn(selected.name)
                 val binaryDownload = downloadType == "application/octet-stream"
                 if (!downloadType.startsWith("video/") &&
