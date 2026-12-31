@@ -147,10 +147,6 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
 
-    // Capture the exact request configuration passed to Media3 for scoped diagnostics.
-    val sentHeaders = remember(request.url) { arrayOf<Map<String, String>>(emptyMap()) }
-    val sentMime = remember(request.url) { arrayOfNulls<String>(1) }
-
     val requestHeaders = remember(request.url, request.headersJson) {
         val parsed = try {
             val json = JSONObject(request.headersJson)
@@ -178,6 +174,9 @@ private fun PlayerScreen(request: PlaybackRequest) {
             .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(requestHeaders)
     }
+    // What was actually handed to Media3, for the GoFile/FireStream diagnostic.
+    val sentHeaders = remember(request.url) { arrayOf<Map<String, String>>(emptyMap()) }
+    val sentMime = remember(request.url) { arrayOfNulls<String>(1) }
     val player = remember(request.url, request.headersJson) {
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
@@ -204,17 +203,17 @@ private fun PlayerScreen(request: PlaybackRequest) {
                             PlaybackDiagnostic.applies(request.url, failing)
                         ) {
                             val headers = sentHeaders[0]
-                            val head = "تعذر تشغيل الحلقة\\n$details\\n[${PlaybackDiagnostic.MARKER}]\\n" +
-                                "input=${PlaybackDiagnostic.shortUrl(request.url)}\\n" +
-                                "media=${mediaUrl?.let(PlaybackDiagnostic::shortUrl)}\\n" +
-                                "rejected=${rejected?.let(PlaybackDiagnostic::shortUrl)}\\n" +
-                                "mime=${sentMime[0]}\\n" +
+                            val head = "تعذر تشغيل الحلقة\n$details\n[${PlaybackDiagnostic.MARKER}]\n" +
+                                "input=${PlaybackDiagnostic.shortUrl(request.url)}\n" +
+                                "media=${mediaUrl?.let(PlaybackDiagnostic::shortUrl)}\n" +
+                                "rejected=${rejected?.let(PlaybackDiagnostic::shortUrl)}\n" +
+                                "mime=${sentMime[0]}\n" +
                                 "headers=${headers.keys.joinToString()}"
                             playbackError = head
                             val main = android.os.Handler(android.os.Looper.getMainLooper())
                             Thread {
                                 val report = PlaybackDiagnostic.inspect(failing, headers)
-                                main.post { playbackError = head + "\\n" + report }
+                                main.post { playbackError = head + "\n" + report }
                             }.start()
                         }
                     }
