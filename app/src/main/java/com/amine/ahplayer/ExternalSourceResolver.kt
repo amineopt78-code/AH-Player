@@ -189,9 +189,19 @@ internal object ExternalSourceResolver {
                 }
                 // The account token authenticates the GoFile API request only.
                 // Signed CDN links must not receive account credentials.
-                val mime = selected.mimeType.takeIf { it.isNotBlank() } ?: when (
-                    selected.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                ) {
+                // GoFile often labels playable files as application/octet-stream.
+                // Never pass that generic type to Media3: it can select no extractor
+                // even when the filename clearly identifies an MP4/MKV container.
+                val reportedMime = selected.mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
+                val responseMime = downloadType.substringBefore(';').trim().lowercase(Locale.ROOT)
+                val mime = reportedMime.takeIf {
+                    it.startsWith("video/") ||
+                        it in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+                } ?: responseMime.takeIf {
+                    it.startsWith("video/") ||
+                        it in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+                } ?: when (selected.name.substringBefore('?').substringBefore('#')
+                    .substringAfterLast('.', "").lowercase(Locale.ROOT)) {
                     "mp4", "m4v" -> "video/mp4"
                     "mkv" -> "video/x-matroska"
                     "webm" -> "video/webm"
