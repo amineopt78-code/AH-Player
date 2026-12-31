@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import java.net.URI
+import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -23,6 +24,84 @@ import kotlin.coroutines.resumeWithException
 /** Executes provider JavaScript in Chromium and observes the actual media requests. */
 internal object BrowserMediaResolver {
     private const val MAX_WAIT_MS = 22_000L
+
+    /**
+     * Verify the exact GoFile URL Chromium requested before giving it to Media3.
+     * A short byte-range read distinguishes an MP4 response from a 200 HTML/JSON
+     * download wrapper, which otherwise surfaces as PARSING_CONTAINER_UNSUPPORTED.
+     */
+    private fun probeGoFileMedia(url: String, headers: Map<String, String>): ExternalSourceResolver.Result {
+        var current = URI(url)
+        repeat(6) { hop ->
+            if (!current.scheme.equals("https", true) ||
+                !current.host.orEmpty().lowercase().endsWith(".gofile.io")) {
+                throw IllegalStateException("تحويل GoFile إلى نطاق غير متوقع")
+            }
+            val connection = current.toURL().openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 12_000
+                connection.readTimeout = 12_000
+                headers.forEach { (name, value) ->
+                    if (!name.equals("Range", true) && !name.equals("Accept-Encoding", true)) {
+                        connection.setRequestProperty(name, value)
+                    }
+                }
+                connection.setRequestProperty("Range", "bytes=0-31")
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                val status = connection.responseCode
+                if (status in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("GoFile أعاد تحويلًا بلا Location")
+                    current = current.resolve(location)
+                    if (hop == 5) throw IllegalStateException("تجاوز GoFile عدد التحويلات")
+                    return@repeat
+                }
+                if (status !in 200..299) {
+                    throw IllegalStateException("فحص ملف GoFile أعاد HTTP $status")
+                }
+                val input = connection.inputStream
+                val prefix = ByteArray(32)
+                val count = input.use { stream ->
+                    var total = 0
+                    while (total < prefix.size) {
+                        val n = stream.read(prefix, total, prefix.size - total)
+                        if (n < 0) break
+                        total += n
+                    }
+                    total
+                }
+                val bytes = prefix.copyOf(count)
+                val mp4 = bytes.size >= 8 &&
+                    String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp"
+                val matroska = bytes.size >= 4 &&
+                    bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
+                    bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
+                val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+                val mime = when {
+                    mp4 -> "video/mp4"
+                    matroska -> "video/x-matroska"
+                    contentType.startsWith("video/") -> contentType
+                    else -> null
+                }
+                if (mime == null) {
+                    val prefixText = bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    throw IllegalStateException(
+                        "رابط GoFile لا يعيد حاوية فيديو: HTTP $status، Content-Type=${contentType.ifBlank { "unknown" }}، bytes=$prefixText"
+                    )
+                }
+                return ExternalSourceResolver.Result(
+                    current.toString(),
+                    headers,
+                    mime
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IllegalStateException("تعذر التحقق من ملف GoFile")
+    }
 
     suspend fun resolve(context: Context, pageUrl: String): ExternalSourceResolver.Result =
         suspendCancellableCoroutine { continuation ->
@@ -136,7 +215,14 @@ internal object BrowserMediaResolver {
                                 pageOrigin = origin,
                                 cookie = cookieManager.getCookie(selected).orEmpty()
                             )
-                            finish(ExternalSourceResolver.Result(selected, headers), null)
+                            if (isGoFileDownload(selected)) {
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    val checked = runCatching { probeGoFileMedia(selected, headers) }
+                                    handler.post { finish(checked.getOrNull(), checked.exceptionOrNull()) }
+                                }
+                            } else {
+                                finish(ExternalSourceResolver.Result(selected, headers), null)
+                            }
                         }
                     } else {
                         handler.postAtTime({ inspect() }, view, SystemClock.uptimeMillis() + 800L)
@@ -208,7 +294,10 @@ internal object BrowserMediaResolver {
                             pageOrigin = origin,
                             cookie = cookieManager.getCookie(goFileDownload).orEmpty()
                         )
-                        finish(ExternalSourceResolver.Result(goFileDownload, headers), null)
+                        CoroutineScope(Dispatchers.IO).launch {
+                            val checked = runCatching { probeGoFileMedia(goFileDownload, headers) }
+                            handler.post { finish(checked.getOrNull(), checked.exceptionOrNull()) }
+                        }
                     } else if (ExternalSourceResolver.isStreamWishOrVidHidePage(pageUrl)) {
                         // Provider aliases such as swhoi.com/swdyu.com do not contain
                         // "streamwish" in their hostname. Resolve all supported aliases
