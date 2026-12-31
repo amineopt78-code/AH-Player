@@ -13,7 +13,7 @@ internal object MediaProbe {
     private const val SNIFF_BYTES = 64
     private const val TIMEOUT_MS = 12_000
     private const val MAX_HOPS = 6
-    private const val HLS = "application/vnd.apple.mpegurl"
+    private const val HLS = "application/x-mpegURL"
 
     fun interface Opener {
         fun open(url: URL): HttpURLConnection
@@ -36,7 +36,7 @@ internal object MediaProbe {
         opener: Opener = network
     ): ExternalSourceResolver.Result = probe("GoFile", url, opener) { current, redirected ->
         val host = current.host.lowercase(Locale.ROOT)
-        val allowed = isGoFileHost(host) || host.contains("gofile") ||
+        val allowed = isGoFileHost(host) ||
             host.endsWith(".cloudfront.net") || host.endsWith(".r2.dev")
         if (!allowed) throw IllegalStateException("رفض تحويل GoFile إلى نطاق غير موثوق: $host")
         val out = LinkedHashMap(headers)
