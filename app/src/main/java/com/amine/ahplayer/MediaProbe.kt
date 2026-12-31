@@ -108,7 +108,7 @@ internal object MediaProbe {
                 val mime = sniff(bytes, contentType) ?: run {
                     val hex = bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
                     throw IllegalStateException(
-                        "رابط $provider لا يعيد ملف فيديو: HTTP $status، " +
+                        "رابط $provider لا يعيد ملف فيديو: HTTP $status، url=${current.host}${current.path.orEmpty().take(160)}، " +
                             "Content-Type=${contentType.ifBlank { "unknown" }}، " +
                             "Content-Length=${connection.getHeaderField("Content-Length") ?: "?"}، bytes=$hex"
                     )
