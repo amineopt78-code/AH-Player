@@ -70,7 +70,14 @@ class MediaProbeTest {
         val log = mutableListOf<Fake>()
         val result = MediaProbe.fireStream("https://firestream.to/p/video.m3u8", emptyMap(),
             opener(log, Reply(200, mapOf("Content-Type" to "text/plain"), "#EXTM3U\n#EXT-X-VERSION:3")))
-        assertEquals("application/vnd.apple.mpegurl", result.mimeType)
+        assertEquals("application/x-mpegURL", result.mimeType)
+    }
+
+    @Test fun directGoFileLinksAreRecognised() {
+        assertEquals(true, ExternalSourceResolver.isGoFileDirectLink("https://file-na-lax-1.gofile.io/download/web/id/a.mp4"))
+        assertEquals(true, ExternalSourceResolver.isGoFileDirectLink("https://store-eu-par-11.gofile.io/x/a.mp4"))
+        assertEquals(false, ExternalSourceResolver.isGoFileDirectLink("https://gofile.io/d/abc"))
+        assertEquals(false, ExternalSourceResolver.isGoFileDirectLink("https://evilgofile.io/download/a.mp4"))
     }
 
     @Test fun fireStreamRelativePathResolvesAgainstServedPlayerPage() {
