@@ -147,6 +147,10 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
 
+    // Capture the exact request configuration passed to Media3 for scoped diagnostics.
+    val sentHeaders = remember(request.url) { arrayOf<Map<String, String>>(emptyMap()) }
+    val sentMime = remember(request.url) { arrayOfNulls<String>(1) }
+
     val requestHeaders = remember(request.url, request.headersJson) {
         val parsed = try {
             val json = JSONObject(request.headersJson)
@@ -190,6 +194,29 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         )
                         Log.w("AHPlayer", "Playback failed: $details (${error.cause?.javaClass?.simpleName})")
                         playbackError = "تعذر تشغيل الحلقة\n$details"
+
+                        val rejected = generateSequence(error.cause) { it.cause }
+                            .filterIsInstance<androidx.media3.exoplayer.source.UnrecognizedInputFormatException>()
+                            .firstOrNull()?.uri?.toString()
+                        val mediaUrl = currentMediaItem?.localConfiguration?.uri?.toString()
+                        val failing = rejected ?: mediaUrl ?: return
+                        if (error.errorCodeName.startsWith("ERROR_CODE_PARSING") &&
+                            PlaybackDiagnostic.applies(request.url, failing)
+                        ) {
+                            val headers = sentHeaders[0]
+                            val head = "تعذر تشغيل الحلقة\\n$details\\n[${PlaybackDiagnostic.MARKER}]\\n" +
+                                "input=${PlaybackDiagnostic.shortUrl(request.url)}\\n" +
+                                "media=${mediaUrl?.let(PlaybackDiagnostic::shortUrl)}\\n" +
+                                "rejected=${rejected?.let(PlaybackDiagnostic::shortUrl)}\\n" +
+                                "mime=${sentMime[0]}\\n" +
+                                "headers=${headers.keys.joinToString()}"
+                            playbackError = head
+                            val main = android.os.Handler(android.os.Looper.getMainLooper())
+                            Thread {
+                                val report = PlaybackDiagnostic.inspect(failing, headers)
+                                main.post { playbackError = head + "\\n" + report }
+                            }.start()
+                        }
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -260,7 +287,10 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     else -> ExternalSourceResolver.Result(request.url)
                 }
             }
-            httpFactory.setDefaultRequestProperties(PlaybackSupport.mergeHeaders(requestHeaders, resolution.headers))
+            val mergedHeaders = PlaybackSupport.mergeHeaders(requestHeaders, resolution.headers)
+            sentHeaders[0] = mergedHeaders
+            sentMime[0] = resolution.mimeType
+            httpFactory.setDefaultRequestProperties(mergedHeaders)
             val resolvedUrl = resolution.url
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
             resolution.mimeType?.takeIf { it.isNotBlank() }?.let(itemBuilder::setMimeType)
