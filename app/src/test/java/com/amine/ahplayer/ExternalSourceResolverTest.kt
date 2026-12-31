@@ -83,4 +83,17 @@ class ExternalSourceResolverTest {
         assertEquals(null, selected)
     }
 
+    @Test fun megaEmbedAndLegacyLinksAreRecognized() {
+        assertTrue(ExternalSourceResolver.isMegaEmbedUrl("https://mega.nz/embed/AbCdEf12#YWJjZGVmZ2hpamtsbW5vcA"))
+        assertTrue(ExternalSourceResolver.isMegaEmbedUrl("https://mega.nz/file/AbCdEf12#YWJjZGVmZ2hpamtsbW5vcA"))
+        assertTrue(ExternalSourceResolver.isMegaEmbedUrl("https://mega.nz/#!AbCdEf12!YWJjZGVmZ2hpamtsbW5vcA"))
+        assertTrue(ExternalSourceResolver.supports("https://mega.nz/file/AbCdEf12#YWJjZGVmZ2hpamtsbW5vcA"))
+    }
+
+    @Test fun megaRejectsLookalikeHostsAndLinksWithoutKeys() {
+        assertFalse(ExternalSourceResolver.isMegaEmbedUrl("https://mega.nz/file/AbCdEf12"))
+        assertFalse(ExternalSourceResolver.isMegaEmbedUrl("https://mega.example/file/AbCdEf12#YWJj"))
+        assertFalse(ExternalSourceResolver.isMegaEmbedUrl("https://example.com/mega.nz/file/AbCdEf12#YWJj"))
+    }
+
 }
