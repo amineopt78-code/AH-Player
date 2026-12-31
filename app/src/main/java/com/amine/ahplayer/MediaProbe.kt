@@ -113,7 +113,8 @@ internal object MediaProbe {
                     throw NotMediaException(
                         "رابط $provider لا يعيد ملف فيديو: HTTP $status، url=${current.host}${current.path.orEmpty().take(160)}، " +
                             "Content-Type=${contentType.ifBlank { "unknown" }}، " +
-                            "Content-Length=${connection.getHeaderField("Content-Length") ?: "?"}، bytes=$hex"
+                            "Content-Length=${connection.getHeaderField("Content-Length") ?: "?"}، bytes=$hex",
+                        current.toString()
                     )
                 }
                 return ExternalSourceResolver.Result(current.toString(), headers, mime)
