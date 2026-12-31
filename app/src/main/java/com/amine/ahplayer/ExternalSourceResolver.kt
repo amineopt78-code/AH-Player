@@ -467,22 +467,26 @@ internal object ExternalSourceResolver {
                 .replace("\\u002f", "/", ignoreCase = true)
                 .replace("\\u003a", ":", ignoreCase = true)
                 .replace("&amp;", "&")
+            fun normalizeUrl(value: String): String? {
+                val candidate = value.trim()
+                if (candidate.isBlank()) return null
+                val absolute = when {
+                    candidate.startsWith("https://", true) -> candidate
+                    candidate.startsWith("http://", true) -> "https://" + candidate.substringAfter("://")
+                    candidate.startsWith("//") -> "https:$candidate"
+                    candidate.startsWith("/") || candidate.startsWith("./") || candidate.startsWith("../") ->
+                        URI("https://firestream.to/").resolve(candidate).toString()
+                    Regex("""^[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?::[0-9]+)?/""").containsMatchIn(candidate) ->
+                        "https://$candidate"
+                    else -> return null
+                }
+                return runCatching { safeHttps(absolute).toString() }.getOrNull()
+            }
             val candidates = buildList {
                 add(normalized)
-                if (normalized.startsWith("//")) add("https:$normalized")
-                if (normalized.startsWith("http://", true)) add("https://" + normalized.substringAfter("://"))
-                runCatching { URLDecoder.decode(normalized, "UTF-8") }.getOrNull()?.let { decoded ->
-                    add(decoded)
-                    if (decoded.startsWith("//")) add("https:$decoded")
-                    if (decoded.startsWith("http://", true)) add("https://" + decoded.substringAfter("://"))
-                }
+                runCatching { URLDecoder.decode(normalized, "UTF-8") }.getOrNull()?.let(::add)
             }
-            return candidates.firstNotNullOfOrNull { candidate ->
-                candidate.takeIf {
-                    it.startsWith("https://", true) &&
-                        runCatching { safeHttps(it) }.isSuccess
-                }
-            }
+            return candidates.firstNotNullOfOrNull(::normalizeUrl)
         }
         fun nestedUrl(candidate: Any?, depth: Int = 0): String? {
             if (candidate == null || depth > 8) return null
