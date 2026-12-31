@@ -16,7 +16,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import java.net.URI
-import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -32,107 +31,11 @@ internal object BrowserMediaResolver {
             uri.path.orEmpty().contains("/download/", ignoreCase = true)
     }.getOrDefault(false)
 
-    /**
-     * Verify the exact GoFile URL Chromium requested before giving it to Media3.
-     * A short byte-range read distinguishes an MP4 response from a 200 HTML/JSON
-     * download wrapper, which otherwise surfaces as PARSING_CONTAINER_UNSUPPORTED.
-     */
+    /** Verify the bytes behind any gofile.io file URL before giving it to Media3. */
     internal fun verifyGoFileMedia(result: ExternalSourceResolver.Result): ExternalSourceResolver.Result {
-        return if (isGoFileDownload(result.url)) {
-            probeGoFileMedia(result.url, result.headers)
+        return if (MediaProbe.isGoFileHost(runCatching { URI(result.url).host }.getOrNull())) {
+            MediaProbe.goFile(result.url, result.headers)
         } else result
-    }
-
-    private fun probeGoFileMedia(url: String, headers: Map<String, String>): ExternalSourceResolver.Result {
-        var current = URI(url)
-        var previousHost = current.host.orEmpty().lowercase()
-        var currentHeaders = headers.toMutableMap()
-        val visited = HashSet<String>()
-        repeat(6) { hop ->
-            if (!current.scheme.equals("https", true) || current.host.isNullOrBlank()) {
-                throw IllegalStateException("رابط تحويل GoFile غير آمن")
-            }
-            if (!visited.add(current.toString())) {
-                throw IllegalStateException("اكتُشفت حلقة تحويل في رابط GoFile")
-            }
-            val currentHost = current.host.lowercase()
-            val isGoFileHost = currentHost == "gofile.io" || currentHost.endsWith(".gofile.io")
-            val isKnownMediaCdn = currentHost.contains("gofile", true) ||
-                currentHost.endsWith(".cloudfront.net") ||
-                currentHost.endsWith(".r2.dev")
-            if (!isGoFileHost && !isKnownMediaCdn) {
-                throw IllegalStateException("رفض تحويل GoFile إلى نطاق غير موثوق: $currentHost")
-            }
-            if (!currentHost.equals(previousHost, true)) {
-                currentHeaders.keys.removeAll { it.equals("Cookie", true) || it.equals("Authorization", true) }
-                currentHeaders.keys.removeAll { it.equals("Origin", true) }
-                currentHeaders["Referer"] = "https://gofile.io/"
-            }
-            val connection = current.toURL().openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 12_000
-                connection.readTimeout = 12_000
-                currentHeaders.forEach { (name, value) ->
-                    if (!name.equals("Range", true) && !name.equals("Accept-Encoding", true)) {
-                        connection.setRequestProperty(name, value)
-                    }
-                }
-                connection.setRequestProperty("Range", "bytes=0-31")
-                connection.setRequestProperty("Accept-Encoding", "identity")
-                val status = connection.responseCode
-                if (status in 300..399) {
-                    val location = connection.getHeaderField("Location")
-                        ?: throw IllegalStateException("GoFile أعاد تحويلًا بلا Location")
-                    previousHost = currentHost
-                    current = current.resolve(location)
-                    if (hop == 5) throw IllegalStateException("تجاوز GoFile عدد التحويلات")
-                    return@repeat
-                }
-                if (status !in 200..299) {
-                    throw IllegalStateException("فحص ملف GoFile أعاد HTTP $status")
-                }
-                val input = connection.inputStream
-                val prefix = ByteArray(32)
-                val count = input.use { stream ->
-                    var total = 0
-                    while (total < prefix.size) {
-                        val n = stream.read(prefix, total, prefix.size - total)
-                        if (n < 0) break
-                        total += n
-                    }
-                    total
-                }
-                val bytes = prefix.copyOf(count)
-                val mp4 = bytes.size >= 8 &&
-                    String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp"
-                val matroska = bytes.size >= 4 &&
-                    bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
-                    bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()
-                val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
-                val mime = when {
-                    mp4 -> "video/mp4"
-                    matroska -> "video/x-matroska"
-                    contentType.startsWith("video/") -> contentType
-                    else -> null
-                }
-                if (mime == null) {
-                    val prefixText = bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    throw IllegalStateException(
-                        "رابط GoFile لا يعيد حاوية فيديو: HTTP $status، Content-Type=${contentType.ifBlank { "unknown" }}، bytes=$prefixText"
-                    )
-                }
-                return ExternalSourceResolver.Result(
-                    current.toString(),
-                    currentHeaders,
-                    mime
-                )
-            } finally {
-                connection.disconnect()
-            }
-        }
-        throw IllegalStateException("تعذر التحقق من ملف GoFile")
     }
 
     suspend fun resolve(context: Context, pageUrl: String): ExternalSourceResolver.Result =
@@ -247,9 +150,10 @@ internal object BrowserMediaResolver {
                                 pageOrigin = origin,
                                 cookie = cookieManager.getCookie(selected).orEmpty()
                             )
-                            if (isGoFileDownload(selected)) {
+                            // For a GoFile share every candidate is verified, not only /download/ URLs.
+                            if (isGoFileDownload(selected) || ExternalSourceResolver.isGoFileSharePage(pageUrl)) {
                                 CoroutineScope(Dispatchers.IO).launch {
-                                    val checked = runCatching { probeGoFileMedia(selected, headers) }
+                                    val checked = runCatching { MediaProbe.goFile(selected, headers) }
                                     handler.post { finish(checked.getOrNull(), checked.exceptionOrNull()) }
                                 }
                             } else {
@@ -332,7 +236,7 @@ internal object BrowserMediaResolver {
                             cookie = cookieManager.getCookie(goFileDownload).orEmpty()
                         )
                         CoroutineScope(Dispatchers.IO).launch {
-                            val checked = runCatching { probeGoFileMedia(goFileDownload, headers) }
+                            val checked = runCatching { MediaProbe.goFile(goFileDownload, headers) }
                             handler.post { finish(checked.getOrNull(), checked.exceptionOrNull()) }
                         }
                     } else if (ExternalSourceResolver.isStreamWishOrVidHidePage(pageUrl)) {
