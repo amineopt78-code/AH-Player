@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.regex.Pattern
@@ -431,8 +432,23 @@ internal object ExternalSourceResolver {
     internal fun extractSignedVideoUrl(value: Any?): String? {
         val signedKeys = listOf("signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url")
         val urlKeys = listOf("url", "href", "src", "file", "link", "value", "videoUrl", "signedUrl")
-        fun valid(candidate: String?): String? = candidate?.trim()?.takeIf {
-            it.startsWith("https://", true) && runCatching { safeHttps(it) }.isSuccess
+        fun valid(candidate: String?): String? {
+            val raw = candidate?.trim().orEmpty()
+            if (raw.isBlank()) return null
+            val normalized = raw
+                .replace("\\\\/", "/")
+                .replace("\\/", "/")
+                .replace("\\u002f", "/", ignoreCase = true)
+                .replace("\\u003a", ":", ignoreCase = true)
+                .replace("&amp;", "&")
+            val candidates = buildList {
+                add(normalized)
+                if (normalized.startsWith("//")) add("https:$normalized")
+                runCatching { URLDecoder.decode(normalized, "UTF-8") }.getOrNull()?.let { add(it) }
+            }
+            return candidates.firstNotNullOfOrNull { value ->
+                value.takeIf { it.startsWith("https://", true) && runCatching { safeHttps(it) }.isSuccess }
+            }
         }
         fun nestedUrl(candidate: Any?, depth: Int = 0): String? {
             if (candidate == null || depth > 8) return null
@@ -448,10 +464,8 @@ internal object ExternalSourceResolver {
                             else -> null
                         }
                         parsed?.let { nestedUrl(it, depth + 1) }
-                            ?: Regex("""https?:\\?/\\?/[^"'\s<>]+""", RegexOption.IGNORE_CASE)
+                            ?: Regex("""(?:https?:)?\\?/\\?/[^"'\s<>]+""", RegexOption.IGNORE_CASE)
                                 .find(raw)?.value
-                                ?.replace("\\\\/", "/")
-                                ?.replace("\\/", "/")
                                 ?.trimEnd(',', ';', ')')
                                 ?.let(::valid)
                     }
