@@ -434,7 +434,10 @@ internal object ExternalSourceResolver {
                     null, JSONObject.NULL -> "null"
                     is JSONObject -> "object(keys=${value.keys().asSequence().toList().joinToString()})"
                     is JSONArray -> "array(size=${value.length()})"
-                    is String -> "string(length=${value.length}, https=${value.trim().startsWith("https://", true)}, blank=${value.isBlank()})"
+                    is String -> {
+                        val parsed = runCatching { URI(value.trim().replace("\\\\/", "/").replace("\\/", "/")) }.getOrNull()
+                        "string(length=${value.length}, scheme=${parsed?.scheme ?: "none"}, host=${parsed?.host ?: "none"}, blank=${value.isBlank()})"
+                    }
                     else -> value.javaClass.simpleName
                 }
                 "$key=$shape"
@@ -467,10 +470,18 @@ internal object ExternalSourceResolver {
             val candidates = buildList {
                 add(normalized)
                 if (normalized.startsWith("//")) add("https:$normalized")
-                runCatching { URLDecoder.decode(normalized, "UTF-8") }.getOrNull()?.let { add(it) }
+                if (normalized.startsWith("http://", true)) add("https://" + normalized.substringAfter("://"))
+                runCatching { URLDecoder.decode(normalized, "UTF-8") }.getOrNull()?.let { decoded ->
+                    add(decoded)
+                    if (decoded.startsWith("//")) add("https:$decoded")
+                    if (decoded.startsWith("http://", true)) add("https://" + decoded.substringAfter("://"))
+                }
             }
-            return candidates.firstNotNullOfOrNull { value ->
-                value.takeIf { it.startsWith("https://", true) && runCatching { safeHttps(it) }.isSuccess }
+            return candidates.firstNotNullOfOrNull { candidate ->
+                candidate.takeIf {
+                    it.startsWith("https://", true) &&
+                        runCatching { safeHttps(it) }.isSuccess
+                }
             }
         }
         fun nestedUrl(candidate: Any?, depth: Int = 0): String? {
