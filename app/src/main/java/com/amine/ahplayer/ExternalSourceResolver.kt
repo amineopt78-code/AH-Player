@@ -142,18 +142,31 @@ internal object ExternalSourceResolver {
             throw IllegalArgumentException("رابط GoFile المباشر غير صالح")
         }
         val token = getGoFileToken(context)
-        return MediaProbe.goFile(
-            uri.toString(),
-            mapOf(
-                "User-Agent" to USER_AGENT,
-                "Accept" to "*/*",
-                "Referer" to "https://gofile.io/",
-                "Cookie" to "accountToken=$token"
+        return try {
+            MediaProbe.goFile(
+                uri.toString(),
+                mapOf(
+                    "User-Agent" to USER_AGENT,
+                    "Accept" to "*/*",
+                    "Referer" to "https://gofile.io/",
+                    "Cookie" to "accountToken=$token"
+                )
             )
-        )
+        } catch (error: MediaProbe.NotMediaException) {
+            // The file server sends a session that has not opened the share to its
+            // page. Open that share through the API, then fetch the same file.
+            val share = goFileSharePageFrom(error.finalUrl) ?: throw error
+            resolveGoFile(share, context, uri.path.substringAfterLast('/'))
+        }
     }
 
-    private fun resolveGoFile(page: URI, context: Context?): Result {
+    /** The share page a file server redirected to, or null for any other URL. */
+    internal fun goFileSharePageFrom(url: String): URI? {
+        val uri = runCatching { safeHttps(url) }.getOrNull() ?: return null
+        return uri.takeIf { isGoFileSharePage(it.toString()) && it.host.equals("gofile.io", true) }
+    }
+
+    private fun resolveGoFile(page: URI, context: Context?, preferredName: String? = null): Result {
         if (!isHost(page.host.lowercase(Locale.ROOT), "gofile.io") ||
             !page.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))) {
             throw IllegalArgumentException("رابط GoFile غير صالح")
@@ -189,7 +202,9 @@ internal object ExternalSourceResolver {
                     ?: throw IllegalStateException("استجابة GoFile لا تحتوي بيانات الملف")
                 val files = ArrayList<GoFileEntry>()
                 collectGoFileLinks(JSONObject().put("root", data), files, 0)
-                val selected = selectGoFileVideo(files)
+                // A folder can hold several videos: keep the one that was asked for.
+                val selected = selectGoFileVideo(files.filter { it.name == preferredName })
+                    ?: selectGoFileVideo(files)
                     ?: throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 // The API's "link" can be a wrapper, so verify the real bytes. GoFile's
                 // file servers expect the account token as the accountToken cookie;
