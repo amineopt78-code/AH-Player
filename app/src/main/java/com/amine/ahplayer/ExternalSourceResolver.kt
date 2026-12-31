@@ -38,7 +38,19 @@ internal object ExternalSourceResolver {
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
         val goFileDirectLink = isGoFileDirectLink(input)
         val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+(?:/[^/]+)?/?$"))
-        return goFileSharePage || goFileDirectLink || streamTapePage || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
+        return goFileSharePage || goFileDirectLink || streamTapePage || isMegaEmbedUrl(input) || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
+    }
+
+    /** MEGA file/embed links carry the decryption key in the URL fragment. */
+    fun isMegaEmbedUrl(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (host !in setOf("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.co.nz")) return false
+        val pathLink = uri.path.matches(Regex("^/(?:embed|file)/[A-Za-z0-9_-]+/?$")) &&
+            !uri.fragment.isNullOrBlank()
+        val legacyLink = uri.path == "/" &&
+            uri.fragment.orEmpty().matches(Regex("^![A-Za-z0-9_-]+![A-Za-z0-9_-]+$"))
+        return pathLink || legacyLink
     }
 
     /** A direct GoFile storage URL, not a share page or a lookalike hostname. */
@@ -124,7 +136,7 @@ internal object ExternalSourceResolver {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
+            isMegaEmbedUrl(uri.toString()) -> {\n                val localUrl = MegaStreamServer.registerMegaStream(uri.toString())\n                    ?: throw IllegalStateException("تعذر قراءة ملف Mega أو مفتاح فك التشفير")\n                Result(localUrl, mimeType = "video/mp4")\n            }\n            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
