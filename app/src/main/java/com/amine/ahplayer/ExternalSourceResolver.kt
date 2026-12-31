@@ -160,6 +160,32 @@ internal object ExternalSourceResolver {
                 collectGoFileLinks(JSONObject().put("root", data), files, 0)
                 val selected = selectGoFileVideo(files)
                     ?: throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
+                // Resolve GoFile's download endpoint before handing it to Media3.
+                // The API's "link" can be a download wrapper, not the final CDN resource.
+                val download = request(
+                    selected.link,
+                    "GET",
+                    mapOf(
+                        "User-Agent" to USER_AGENT,
+                        "Accept" to "*/*",
+                        "Referer" to "https://gofile.io/"
+                    )
+                )
+                if (download.code !in 200..299) {
+                    throw IllegalStateException("رابط تنزيل GoFile رفض الطلب (HTTP ${download.code})")
+                }
+                val downloadType = download.contentType.lowercase(Locale.ROOT)
+                val hasVideoExtension = PlaybackSupport.hasMediaExtension(download.finalUrl) ||
+                    Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)(?:$|[?#])""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(selected.name)
+                val binaryDownload = downloadType == "application/octet-stream"
+                if (!downloadType.startsWith("video/") &&
+                    downloadType !in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml") &&
+                    !(binaryDownload && hasVideoExtension)) {
+                    throw IllegalStateException(
+                        "GoFile لم يُرجع ملف فيديو (Content-Type: ${downloadType.ifBlank { "unknown" }}, URL: ${URI(download.finalUrl).host})"
+                    )
+                }
                 // The account token authenticates the GoFile API request only.
                 // Signed CDN links must not receive account credentials.
                 val mime = selected.mimeType.takeIf { it.isNotBlank() } ?: when (
@@ -175,7 +201,7 @@ internal object ExternalSourceResolver {
                     else -> null
                 }
                 return Result(
-                    selected.link,
+                    download.finalUrl,
                     mapOf(
                         "Referer" to "https://gofile.io/",
                         "Origin" to "https://gofile.io",
@@ -296,8 +322,8 @@ internal object ExternalSourceResolver {
         while (keys.hasNext()) {
             val item = children.optJSONObject(keys.next()) ?: continue
             val name = item.optString("name").trim()
-            val link = item.optString("link").ifBlank {
-                item.optString("directLink").ifBlank { item.optString("downloadUrl") }
+            val link = item.optString("directLink").ifBlank {
+                item.optString("downloadUrl").ifBlank { item.optString("link") }
             }.trim()
             val mime = item.optString("mimetype").ifBlank { item.optString("mimeType") }
                 .lowercase(Locale.ROOT)
@@ -606,7 +632,10 @@ internal object ExternalSourceResolver {
                     return@repeat
                 }
                 val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
-                val mediaResponse = isPublicMediaUrl(current) ||
+                val goFileBinaryDownload = contentType == "application/octet-stream" &&
+                    isHost(current.host.lowercase(Locale.ROOT), "gofile.io") &&
+                    current.path.contains("/download/", ignoreCase = true)
+                val mediaResponse = isPublicMediaUrl(current) || goFileBinaryDownload ||
                     PlaybackSupport.isMediaResponse(contentType, current.host, previousHost)
                 // Do not read video bytes into the bounded HTML parser (large MP4s
                 // otherwise fail with "page exceeds size limit" before Media3 sees them).
