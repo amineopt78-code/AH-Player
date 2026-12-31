@@ -80,6 +80,18 @@ class MediaProbeTest {
         assertEquals(false, ExternalSourceResolver.isGoFileDirectLink("https://evilgofile.io/download/a.mp4"))
     }
 
+    @Test fun htmlRedirectReportsTheSharePageItEndedOn() {
+        val log = mutableListOf<Fake>()
+        val error = assertThrows(MediaProbe.NotMediaException::class.java) {
+            MediaProbe.goFile("https://file-na-lax-1.gofile.io/download/web/a/v.mp4", cookie,
+                opener(log,
+                    Reply(302, mapOf("Location" to "https://gofile.io/d/b64ece94-2ee5")),
+                    Reply(200, mapOf("Content-Type" to "text/html"), "<!doctype html>")))
+        }
+        assertEquals("/d/b64ece94-2ee5", ExternalSourceResolver.goFileSharePageFrom(error.finalUrl)?.path)
+        assertNull(ExternalSourceResolver.goFileSharePageFrom("https://evil.example/d/abc"))
+    }
+
     @Test fun fireStreamRelativePathResolvesAgainstServedPlayerPage() {
         val payload = JSONObject().put("signedVideoUrl", "/playback/a/video.m3u8?md5=x")
         assertEquals("https://firestream.to/playback/a/video.m3u8?md5=x",
