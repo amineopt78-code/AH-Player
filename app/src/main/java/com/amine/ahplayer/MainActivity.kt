@@ -219,25 +219,25 @@ private fun PlayerScreen(request: PlaybackRequest) {
         try {
             val sourceHost = Uri.parse(request.url).host.orEmpty().lowercase()
             val resolution = if (ExternalSourceResolver.isGoFileSharePage(request.url)) {
-                // Try the GoFile API first (dynamic website token + guest account).
-                // If GoFile blocks the API or changes its response, retain the WebView
-                // download flow as a fallback rather than failing the episode outright.
-                val apiResult = runCatching {
-                    withContext(Dispatchers.IO) {
-                        ExternalSourceResolver.resolve(request.url, context.applicationContext)
-                    }
+                // Chromium already plays the GoFile preview using the exact browser
+                // request (including its transient cookies and download headers).
+                // Capture that request first; the API's metadata link can resolve to a
+                // CDN URL that Media3 receives without the browser's session context.
+                val browserResult = runCatching {
+                    BrowserMediaResolver.resolve(context.applicationContext, request.url)
                 }
-                apiResult.getOrElse { apiError ->
-                    // The API endpoint can reject guest sessions or rate-limit them.
-                    // The GoFile page still exposes the ordinary browser download flow;
-                    // use Chromium to capture its actual download URL instead of ending
-                    // playback after an API 401/429.
+                browserResult.getOrElse { browserError ->
+                    // Keep the API resolver as a fallback for pages where Chromium
+                    // does not expose the preview/download request.
                     runCatching {
-                        BrowserMediaResolver.resolve(context.applicationContext, request.url)
-                    }.getOrElse { browserError ->
+                        withContext(Dispatchers.IO) {
+                            ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                        }
+                    }.getOrElse { apiError ->
                         throw IllegalStateException(
-                            "تعذر GoFile عبر API (" + apiError.message + ") وكذلك عبر صفحة التنزيل (" + browserError.message + ")",
-                            browserError
+                            "تعذر GoFile عبر صفحة المعاينة (" + browserError.message +
+                                ") وكذلك عبر API (" + apiError.message + ")",
+                            apiError
                         )
                     }
                 }
