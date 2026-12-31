@@ -124,7 +124,7 @@ internal object ExternalSourceResolver {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri, context)
+            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
