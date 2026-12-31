@@ -10,7 +10,7 @@ import java.util.Locale
  * Never prints query strings, cookies or header values.
  */
 internal object PlaybackDiagnostic {
-    const val MARKER = "diag-1"
+    const val MARKER = "diag-2"
 
     private fun hostOf(url: String): String =
         runCatching { URI(url).host }.getOrNull()?.lowercase(Locale.ROOT).orEmpty()
