@@ -37,6 +37,12 @@ internal object BrowserMediaResolver {
      * A short byte-range read distinguishes an MP4 response from a 200 HTML/JSON
      * download wrapper, which otherwise surfaces as PARSING_CONTAINER_UNSUPPORTED.
      */
+    internal fun verifyGoFileMedia(result: ExternalSourceResolver.Result): ExternalSourceResolver.Result {
+        return if (isGoFileDownload(result.url)) {
+            probeGoFileMedia(result.url, result.headers)
+        } else result
+    }
+
     private fun probeGoFileMedia(url: String, headers: Map<String, String>): ExternalSourceResolver.Result {
         var current = URI(url)
         repeat(6) { hop ->
