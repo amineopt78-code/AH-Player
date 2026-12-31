@@ -262,6 +262,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
             httpFactory.setDefaultRequestProperties(PlaybackSupport.mergeHeaders(requestHeaders, resolution.headers))
             val resolvedUrl = resolution.url
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
+            resolution.mimeType?.takeIf { it.isNotBlank() }?.let(itemBuilder::setMimeType)
             val subtitleUri = when {
                 !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
                 !request.subtitleText.isNullOrBlank() -> {
