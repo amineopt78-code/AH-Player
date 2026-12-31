@@ -231,7 +231,8 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     // does not expose the preview/download request.
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                            val apiResult = ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                            BrowserMediaResolver.verifyGoFileMedia(apiResult)
                         }
                     }.getOrElse { apiError ->
                         throw IllegalStateException(
