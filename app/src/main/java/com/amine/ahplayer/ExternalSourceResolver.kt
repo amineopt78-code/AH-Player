@@ -426,8 +426,21 @@ internal object ExternalSourceResolver {
                 ?: "استجابة FireStream لا تحتوي signedVideoUrl"
             val fields = payload?.keys()?.asSequence()?.toList()?.joinToString().orEmpty()
             val status = payload?.optString("status").orEmpty()
+            val signedFieldDetails = listOf(
+                "signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url"
+            ).joinToString("; ") { key ->
+                val value = payload?.opt(key)
+                val shape = when (value) {
+                    null, JSONObject.NULL -> "null"
+                    is JSONObject -> "object(keys=${value.keys().asSequence().toList().joinToString()})"
+                    is JSONArray -> "array(size=${value.length()})"
+                    is String -> "string(length=${value.length()}, https=${value.trim().startsWith("https://", true)}, blank=${value.isBlank()})"
+                    else -> value.javaClass.simpleName
+                }
+                "$key=$shape"
+            }
             throw IllegalStateException(
-                "تعذر حل فيديو FireStream: $reason (HTTP ${apiResponse.code}, status=${status.ifBlank { "?" }}, fields=${fields.ifBlank { "غير JSON أو فارغة" }})"
+                "تعذر حل فيديو FireStream: $reason (HTTP ${apiResponse.code}, status=${status.ifBlank { "?" }}, fields=${fields.ifBlank { "غير JSON أو فارغة" }}, values=$signedFieldDetails)"
             )
         }
         val mediaUri = safeHttps(signedUrl)
