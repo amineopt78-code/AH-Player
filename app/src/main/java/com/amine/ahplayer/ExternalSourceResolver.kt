@@ -47,7 +47,7 @@ internal object ExternalSourceResolver {
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         if (!MediaProbe.isGoFileHost(host) || host == "gofile.io") return false
         val fileName = uri.path.substringAfterLast('/')
-        return Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+        return Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
             .containsMatchIn(fileName)
     }
 
