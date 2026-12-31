@@ -161,64 +161,17 @@ internal object ExternalSourceResolver {
                 collectGoFileLinks(JSONObject().put("root", data), files, 0)
                 val selected = selectGoFileVideo(files)
                     ?: throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
-                // Resolve GoFile's download endpoint before handing it to Media3.
-                // The API's "link" can be a download wrapper, not the final CDN resource.
-                val download = request(
+                // The API's "link" can be a wrapper, so verify the real bytes. GoFile's
+                // file servers expect the account token as the accountToken cookie;
+                // MediaProbe never forwards it outside gofile.io.
+                return MediaProbe.goFile(
                     selected.link,
-                    "GET",
                     mapOf(
                         "User-Agent" to USER_AGENT,
                         "Accept" to "*/*",
-                        "Referer" to "https://gofile.io/"
-                    )
-                )
-                if (download.code !in 200..299) {
-                    throw IllegalStateException("رابط تنزيل GoFile رفض الطلب (HTTP ${download.code})")
-                }
-                val downloadType = download.contentType.lowercase(Locale.ROOT)
-                val hasVideoExtension = PlaybackSupport.hasMediaExtension(download.finalUrl) ||
-                    Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)(?:$|[?#])""", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(selected.name)
-                val binaryDownload = downloadType == "application/octet-stream"
-                if (!downloadType.startsWith("video/") &&
-                    downloadType !in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml") &&
-                    !(binaryDownload && hasVideoExtension)) {
-                    throw IllegalStateException(
-                        "GoFile لم يُرجع ملف فيديو (Content-Type: ${downloadType.ifBlank { "unknown" }}, URL: ${URI(download.finalUrl).host})"
-                    )
-                }
-                // The account token authenticates the GoFile API request only.
-                // Signed CDN links must not receive account credentials.
-                // GoFile often labels playable files as application/octet-stream.
-                // Never pass that generic type to Media3: it can select no extractor
-                // even when the filename clearly identifies an MP4/MKV container.
-                val reportedMime = selected.mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
-                val responseMime = downloadType.substringBefore(';').trim().lowercase(Locale.ROOT)
-                val mime = reportedMime.takeIf {
-                    it.startsWith("video/") ||
-                        it in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
-                } ?: responseMime.takeIf {
-                    it.startsWith("video/") ||
-                        it in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
-                } ?: when (selected.name.substringBefore('?').substringBefore('#')
-                    .substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-                    "mp4", "m4v" -> "video/mp4"
-                    "mkv" -> "video/x-matroska"
-                    "webm" -> "video/webm"
-                    "mov" -> "video/quicktime"
-                    "avi" -> "video/x-msvideo"
-                    "ts" -> "video/mp2t"
-                    "m3u8" -> "application/vnd.apple.mpegurl"
-                    else -> null
-                }
-                return Result(
-                    download.finalUrl,
-                    mapOf(
                         "Referer" to "https://gofile.io/",
-                        "Origin" to "https://gofile.io",
-                        "User-Agent" to USER_AGENT
-                    ),
-                    mime
+                        "Cookie" to "accountToken=$token"
+                    )
                 )
             }
 
@@ -419,7 +372,8 @@ internal object ExternalSourceResolver {
             throw IllegalStateException("رفض FireStream طلب حل الفيديو (HTTP ${apiResponse.code})")
         }
         val payload = runCatching { JSONObject(apiResponse.body) }.getOrNull()
-        val signedUrl = payload?.let(::extractSignedVideoUrl).orEmpty()
+        val relativeUrl = payload?.let { resolveFireStreamPath(it, pageResponse.finalUrl) }
+        val signedUrl = relativeUrl ?: payload?.let(::extractSignedVideoUrl).orEmpty()
         if (signedUrl.isBlank()) {
             val reason = payload?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: payload?.optString("error")?.takeIf { it.isNotBlank() }
@@ -443,15 +397,33 @@ internal object ExternalSourceResolver {
                 "$key=$shape"
             }
             throw IllegalStateException(
-                "تعذر حل فيديو FireStream: $reason (HTTP ${apiResponse.code}, status=${status.ifBlank { "?" }}, fields=${fields.ifBlank { "غير JSON أو فارغة" }}, values=$signedFieldDetails)"
+                "تعذر حل فيديو FireStream: $reason (HTTP ${apiResponse.code}, status=${status.ifBlank { "?" }}, fields=${fields.ifBlank { "غير JSON أو فارغة" }}, values=$signedFieldDetails, playbackFormat=${payload?.optString("playbackFormat")?.take(24)}, " +
+                    "prefix=${(payload?.opt("signedVideoUrl") as? String)?.take(12)})"
             )
         }
-        val mediaUri = safeHttps(signedUrl)
-        return Result(mediaUri.toString(), mapOf(
-            "User-Agent" to USER_AGENT,
-            "Referer" to embedUrl,
-            "Origin" to "https://firestream.to"
-        ))
+        return MediaProbe.fireStream(
+            safeHttps(signedUrl).toString(),
+            mapOf(
+                "User-Agent" to USER_AGENT,
+                "Referer" to embedUrl,
+                "Origin" to "https://firestream.to"
+            )
+        )
+    }
+
+    /**
+     * FireStream may answer with a path relative to the player page. Resolve it the
+     * way a browser would, against the page that was actually served. Anything else
+     * without a scheme is left alone and reported by the diagnostic above.
+     */
+    internal fun resolveFireStreamPath(payload: JSONObject, playerPageUrl: String): String? {
+        val value = listOf("signedVideoUrl", "signedVideoMp4Url", "signedVideoSdUrl", "signedVideoSdMp4Url")
+            .mapNotNull { payload.opt(it) as? String }
+            .firstOrNull { it.isNotBlank() }
+            ?.trim()
+            ?: return null
+        if (!value.startsWith("/") || value.startsWith("//")) return null
+        return runCatching { safeHttps(URI(playerPageUrl).resolve(value).toString()).toString() }.getOrNull()
     }
 
     /** Find the best available signed media URL across FireStream response variants. */
