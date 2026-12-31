@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -53,6 +54,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -145,8 +147,8 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
 
-    val player = remember(request.url, request.headersJson) {
-        val headers = try {
+    val requestHeaders = remember(request.url, request.headersJson) {
+        val parsed = try {
             val json = JSONObject(request.headersJson)
             buildMap {
                 val keys = json.keys()
@@ -155,28 +157,39 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     val value = json.optString(key)
                     if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                         !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) {
-                        put(key, value)
-                    }
+                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) put(key, value)
                 }
             }
         } catch (_: Exception) { emptyMap() }
-        val safeHeaders = headers.toMutableMap()
-        if (!safeHeaders.keys.any { it.equals("User-Agent", true) }) {
-            safeHeaders["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+        parsed.toMutableMap().apply {
+            if (keys.none { it.equals("User-Agent", true) }) {
+                put("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+            }
         }
-        val httpFactory = DefaultHttpDataSource.Factory()
+    }
+    val httpFactory = remember(request.url, request.headersJson) {
+        DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
-            .setDefaultRequestProperties(safeHeaders)
+            .setDefaultRequestProperties(requestHeaders)
+    }
+    val player = remember(request.url, request.headersJson) {
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
             .build()
             .apply {
                 addListener(object : Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        playbackError = error.message ?: "تعذر تشغيل الحلقة"
+                        val http = generateSequence(error.cause) { it.cause }
+                            .filterIsInstance<HttpDataSource.HttpDataSourceException>().firstOrNull()
+                        val details = PlaybackSupport.describeFailure(
+                            error.errorCodeName,
+                            (http as? HttpDataSource.InvalidResponseCodeException)?.responseCode,
+                            http?.dataSpec?.uri?.toString() ?: currentMediaItem?.localConfiguration?.uri?.toString()
+                        )
+                        Log.w("AHPlayer", "Playback failed: $details (${error.cause?.javaClass?.simpleName})")
+                        playbackError = "تعذر تشغيل الحلقة\n$details"
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -204,21 +217,50 @@ private fun PlayerScreen(request: PlaybackRequest) {
     LaunchedEffect(request, player) {
         playbackError = null
         try {
-            val resolvedUrl = withContext(Dispatchers.IO) {
-                val host = Uri.parse(request.url).host.orEmpty().lowercase()
+            val sourceHost = Uri.parse(request.url).host.orEmpty().lowercase()
+            val resolution = if (ExternalSourceResolver.isGoFileSharePage(request.url)) {
+                // Try the GoFile API first (dynamic website token + guest account).
+                // If GoFile blocks the API or changes its response, retain the WebView
+                // download flow as a fallback rather than failing the episode outright.
+                val apiResult = runCatching {
+                    withContext(Dispatchers.IO) {
+                        ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                    }
+                }
+                apiResult.getOrElse { apiError ->
+                    // The API endpoint can reject guest sessions or rate-limit them.
+                    // The GoFile page still exposes the ordinary browser download flow;
+                    // use Chromium to capture its actual download URL instead of ending
+                    // playback after an API 401/429.
+                    runCatching {
+                        BrowserMediaResolver.resolve(context.applicationContext, request.url)
+                    }.getOrElse { browserError ->
+                        throw IllegalStateException(
+                            "تعذر GoFile عبر API (" + apiError.message + ") وكذلك عبر صفحة التنزيل (" + browserError.message + ")",
+                            browserError
+                        )
+                    }
+                }
+            } else if (ExternalSourceResolver.requiresBrowser(request.url)) {
+                BrowserMediaResolver.resolve(context, request.url)
+            } else withContext(Dispatchers.IO) {
+                val host = sourceHost
                 when {
+                    ExternalSourceResolver.supports(request.url) -> ExternalSourceResolver.resolve(request.url, context.applicationContext)
                     host == "mediafire.com" || host.endsWith(".mediafire.com") ->
-                        MediaFireResolver.resolve(request.url)
+                        ExternalSourceResolver.Result(MediaFireResolver.resolve(request.url))
                     (host == "pixeldrain.com" || host.endsWith(".pixeldrain.com") ||
                      host == "pixeldrain.net" || host.endsWith(".pixeldrain.net") ||
                      host == "pixeldrain.dev" || host.endsWith(".pixeldrain.dev")) -> {
                         val id = Regex("^/(?:u|api/file)/([A-Za-z0-9_-]+)/?$")
                             .find(Uri.parse(request.url).path.orEmpty())?.groupValues?.get(1)
-                        if (id != null) "https://$host/api/file/$id" else request.url
+                        ExternalSourceResolver.Result(if (id != null) "https://$host/api/file/$id" else request.url)
                     }
-                    else -> request.url
+                    else -> ExternalSourceResolver.Result(request.url)
                 }
             }
+            httpFactory.setDefaultRequestProperties(PlaybackSupport.mergeHeaders(requestHeaders, resolution.headers))
+            val resolvedUrl = resolution.url
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
             val subtitleUri = when {
                 !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
