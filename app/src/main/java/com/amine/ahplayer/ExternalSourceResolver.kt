@@ -13,7 +13,7 @@ import java.util.regex.Pattern
 
 /** Resolves the external hosts used by the AnimeHub server list. */
 internal object ExternalSourceResolver {
-    data class Result(val url: String, val headers: Map<String, String> = emptyMap())
+    data class Result(val url: String, val headers: Map<String, String> = emptyMap(), val mimeType: String? = null)
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
@@ -162,13 +162,26 @@ internal object ExternalSourceResolver {
                     ?: throw IllegalStateException("لم يُعثر على فيديو داخل مجلد GoFile")
                 // The account token authenticates the GoFile API request only.
                 // Signed CDN links must not receive account credentials.
+                val mime = selected.mimeType.ifBlank {
+                    when (selected.name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+                        "mp4", "m4v" -> "video/mp4"
+                        "mkv" -> "video/x-matroska"
+                        "webm" -> "video/webm"
+                        "mov" -> "video/quicktime"
+                        "avi" -> "video/x-msvideo"
+                        "ts" -> "video/mp2t"
+                        "m3u8" -> "application/vnd.apple.mpegurl"
+                        else -> null
+                    }.orEmpty()
+                }.ifBlank { null }
                 return Result(
                     selected.link,
                     mapOf(
                         "Referer" to "https://gofile.io/",
                         "Origin" to "https://gofile.io",
                         "User-Agent" to USER_AGENT
-                    )
+                    ),
+                    mime
                 )
             }
 
@@ -409,8 +422,12 @@ internal object ExternalSourceResolver {
                             else -> null
                         }
                         parsed?.let { nestedUrl(it, depth + 1) }
-                            ?: Regex("""https://[^"'\s\\]+""", RegexOption.IGNORE_CASE)
-                                .find(raw)?.value?.let(::valid)
+                            ?: Regex("""https?:\\?/\\?/[^"'\s<>]+""", RegexOption.IGNORE_CASE)
+                                .find(raw)?.value
+                                ?.replace("\\\\/", "/")
+                                ?.replace("\\/", "/")
+                                ?.trimEnd(',', ';', ')')
+                                ?.let(::valid)
                     }
                 }
                 is JSONObject -> {
