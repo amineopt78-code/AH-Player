@@ -45,10 +45,28 @@ internal object BrowserMediaResolver {
 
     private fun probeGoFileMedia(url: String, headers: Map<String, String>): ExternalSourceResolver.Result {
         var current = URI(url)
+        var previousHost = current.host.orEmpty().lowercase()
+        var currentHeaders = headers.toMutableMap()
+        val visited = HashSet<String>()
         repeat(6) { hop ->
-            if (!current.scheme.equals("https", true) ||
-                !current.host.orEmpty().lowercase().endsWith(".gofile.io")) {
-                throw IllegalStateException("تحويل GoFile إلى نطاق غير متوقع")
+            if (!current.scheme.equals("https", true) || current.host.isNullOrBlank()) {
+                throw IllegalStateException("رابط تحويل GoFile غير آمن")
+            }
+            if (!visited.add(current.toString())) {
+                throw IllegalStateException("اكتُشفت حلقة تحويل في رابط GoFile")
+            }
+            val currentHost = current.host.lowercase()
+            val isGoFileHost = currentHost == "gofile.io" || currentHost.endsWith(".gofile.io")
+            val isKnownMediaCdn = currentHost.contains("gofile", true) ||
+                currentHost.endsWith(".cloudfront.net") ||
+                currentHost.endsWith(".r2.dev")
+            if (!isGoFileHost && !isKnownMediaCdn) {
+                throw IllegalStateException("رفض تحويل GoFile إلى نطاق غير موثوق: $currentHost")
+            }
+            if (!currentHost.equals(previousHost, true)) {
+                currentHeaders.keys.removeAll { it.equals("Cookie", true) || it.equals("Authorization", true) }
+                currentHeaders.keys.removeAll { it.equals("Origin", true) }
+                currentHeaders["Referer"] = "https://gofile.io/"
             }
             val connection = current.toURL().openConnection() as HttpURLConnection
             try {
@@ -56,7 +74,7 @@ internal object BrowserMediaResolver {
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 12_000
                 connection.readTimeout = 12_000
-                headers.forEach { (name, value) ->
+                currentHeaders.forEach { (name, value) ->
                     if (!name.equals("Range", true) && !name.equals("Accept-Encoding", true)) {
                         connection.setRequestProperty(name, value)
                     }
@@ -67,6 +85,7 @@ internal object BrowserMediaResolver {
                 if (status in 300..399) {
                     val location = connection.getHeaderField("Location")
                         ?: throw IllegalStateException("GoFile أعاد تحويلًا بلا Location")
+                    previousHost = currentHost
                     current = current.resolve(location)
                     if (hop == 5) throw IllegalStateException("تجاوز GoFile عدد التحويلات")
                     return@repeat
@@ -106,7 +125,7 @@ internal object BrowserMediaResolver {
                 }
                 return ExternalSourceResolver.Result(
                     current.toString(),
-                    headers,
+                    currentHeaders,
                     mime
                 )
             } finally {
