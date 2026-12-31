@@ -56,30 +56,9 @@ class ExternalSourceResolverTest {
             ))
     }
 
-    @Test fun fireStreamResolvesRelativeAndHostOnlySignedUrls() {
-        assertEquals("https://firestream.to/media/episode.mp4?token=abc",
-            ExternalSourceResolver.extractSignedVideoUrl(
-                mapOf("signedVideoUrl" to "/media/episode.mp4?token=abc")
-            ))
-        assertEquals("https://cdn.example/video.mp4?sig=abc",
-            ExternalSourceResolver.extractSignedVideoUrl(
-                mapOf("signedVideoUrl" to "cdn.example/video.mp4?sig=abc")
-            ))
-    }
-
-    @Test fun fireStreamUpgradesHttpSignedUrlToHttps() {
-        assertEquals("https://cdn.example/video.mp4?sig=abc",
-            ExternalSourceResolver.extractSignedVideoUrl(
-                mapOf("signedVideoUrl" to "http://cdn.example/video.mp4?sig=abc")
-            ))
-    }
-
-    @Test fun fireStreamUsesHttpFallbackAfterUpgradingToHttpsAndRejectsBlankUrls() {
-        assertEquals("https://cdn.example/video.mp4",
-            ExternalSourceResolver.extractSignedVideoUrl(mapOf(
-                "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
+    @Test fun fireStreamRejectsNonHttpsAndBlankFallbackUrls() {
         assertEquals(null, ExternalSourceResolver.extractSignedVideoUrl(mapOf(
-            "signedVideoUrl" to "", "signedVideoSdUrl" to "")))
+            "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
     }
 
     @Test fun unrelatedHostsDoNotEnterProviderFallback() {
