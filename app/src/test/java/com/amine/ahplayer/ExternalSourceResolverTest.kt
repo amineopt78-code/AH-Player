@@ -56,6 +56,17 @@ class ExternalSourceResolverTest {
             ))
     }
 
+    @Test fun fireStreamResolvesRelativeAndHostOnlySignedUrls() {
+        assertEquals("https://firestream.to/media/episode.mp4?token=abc",
+            ExternalSourceResolver.extractSignedVideoUrl(
+                mapOf("signedVideoUrl" to "/media/episode.mp4?token=abc")
+            ))
+        assertEquals("https://cdn.example/video.mp4?sig=abc",
+            ExternalSourceResolver.extractSignedVideoUrl(
+                mapOf("signedVideoUrl" to "cdn.example/video.mp4?sig=abc")
+            ))
+    }
+
     @Test fun fireStreamUpgradesHttpSignedUrlToHttps() {
         assertEquals("https://cdn.example/video.mp4?sig=abc",
             ExternalSourceResolver.extractSignedVideoUrl(
