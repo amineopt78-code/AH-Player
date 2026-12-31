@@ -36,8 +36,19 @@ internal object ExternalSourceResolver {
         // store*.gofile.io and must pass through to Media3 unchanged.
         val goFileSharePage = host == "gofile.io" &&
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
+        val goFileDirectLink = isGoFileDirectLink(input)
         val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+(?:/[^/]+)?/?$"))
-        return goFileSharePage || streamTapePage || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
+        return goFileSharePage || goFileDirectLink || streamTapePage || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
+    }
+
+    /** A direct GoFile storage URL, not a share page or a lookalike hostname. */
+    fun isGoFileDirectLink(input: String): Boolean {
+        val uri = runCatching { URI(input) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        if (!MediaProbe.isGoFileHost(host) || host == "gofile.io") return false
+        val fileName = uri.path.substringAfterLast('/')
+        return Regex("""\\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(fileName)
     }
 
     fun isStreamTapeMediaUrl(input: String): Boolean {
@@ -113,6 +124,7 @@ internal object ExternalSourceResolver {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
+            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri, context)
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
@@ -121,6 +133,24 @@ internal object ExternalSourceResolver {
             isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")) -> resolveFireStream(uri)
             else -> Result(uri.toString())
         }
+    }
+
+    /** Resolve a direct storage URL with a guest account session before probing its bytes. */
+    fun resolveGoFileDirect(input: String, context: Context? = null): Result {
+        val uri = safeHttps(input)
+        if (!isGoFileDirectLink(uri.toString())) {
+            throw IllegalArgumentException("رابط GoFile المباشر غير صالح")
+        }
+        val token = getGoFileToken(context)
+        return MediaProbe.goFile(
+            uri.toString(),
+            mapOf(
+                "User-Agent" to USER_AGENT,
+                "Accept" to "*/*",
+                "Referer" to "https://gofile.io/",
+                "Cookie" to "accountToken=$token"
+            )
+        )
     }
 
     private fun resolveGoFile(page: URI, context: Context?): Result {
