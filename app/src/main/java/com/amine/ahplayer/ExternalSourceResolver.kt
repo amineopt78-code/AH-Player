@@ -434,7 +434,7 @@ internal object ExternalSourceResolver {
                     null, JSONObject.NULL -> "null"
                     is JSONObject -> "object(keys=${value.keys().asSequence().toList().joinToString()})"
                     is JSONArray -> "array(size=${value.length()})"
-                    is String -> "string(length=${value.length()}, https=${value.trim().startsWith("https://", true)}, blank=${value.isBlank()})"
+                    is String -> "string(length=${value.length}, https=${value.trim().startsWith("https://", true)}, blank=${value.isBlank()})"
                     else -> value.javaClass.simpleName
                 }
                 "$key=$shape"
