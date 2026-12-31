@@ -165,7 +165,7 @@ internal object BrowserMediaResolver {
                             val candidate = array.optString(i)
                             if (candidate.startsWith("https://", true) &&
                                 (PlaybackSupport.hasMediaExtension(candidate) || ExternalSourceResolver.supports(candidate) ||
-                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate))) {
+                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate) || isGoFileDownload(candidate))) {
                                 visibleVideoCandidates.add(candidate)
                                 candidates.add(candidate)
                             }
@@ -191,7 +191,7 @@ internal object BrowserMediaResolver {
                             accept.contains("video/") ||
                                 accept.contains("application/vnd.apple.mpegurl") ||
                                 accept.contains("application/x-mpegurl") ||
-                                (path.contains("/download/") && candidate.contains("gofile", true))
+                                isGoFileDownload(candidate)
                         }
                     )
                     if (selected != null) {
@@ -286,13 +286,18 @@ internal object BrowserMediaResolver {
             }
             handler.postAtTime(
                 {
-                    val goFileDownload = candidates.firstOrNull { candidate ->
-                        runCatching {
-                            val uri = URI(candidate)
-                            uri.host.orEmpty().lowercase().endsWith(".gofile.io") &&
-                                uri.path.orEmpty().contains("/download/", true)
-                        }.getOrDefault(false)
-                    }
+                    val goFileDownload = visibleVideoCandidates.firstOrNull(::isGoFileDownload)
+                        ?: candidates.firstOrNull { candidate ->
+                            isGoFileDownload(candidate) && run {
+                                val requestHeaders = sentHeaders[candidate].orEmpty()
+                                val destination = requestHeaders.entries
+                                    .firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value.orEmpty()
+                                val accept = requestHeaders.entries
+                                    .firstOrNull { it.key.equals("Accept", true) }?.value.orEmpty().lowercase()
+                                destination.equals("video", true) || accept.contains("video/")
+                            }
+                        }
+                        ?: candidates.firstOrNull(::isGoFileDownload)
                     if (goFileDownload != null) {
                         val captured = sentHeaders[goFileDownload]
                         val headers = PlaybackSupport.mediaHeaders(
