@@ -63,9 +63,12 @@ class ExternalSourceResolverTest {
             ))
     }
 
-    @Test fun fireStreamRejectsNonHttpsAndBlankFallbackUrls() {
+    @Test fun fireStreamUsesHttpFallbackAfterUpgradingToHttpsAndRejectsBlankUrls() {
+        assertEquals("https://cdn.example/video.mp4",
+            ExternalSourceResolver.extractSignedVideoUrl(mapOf(
+                "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
         assertEquals(null, ExternalSourceResolver.extractSignedVideoUrl(mapOf(
-            "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
+            "signedVideoUrl" to "", "signedVideoSdUrl" to "")))
     }
 
     @Test fun unrelatedHostsDoNotEnterProviderFallback() {
