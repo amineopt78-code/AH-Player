@@ -136,7 +136,12 @@ internal object ExternalSourceResolver {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            isMegaEmbedUrl(uri.toString()) -> {\n                val localUrl = MegaStreamServer.registerMegaStream(uri.toString())\n                    ?: throw IllegalStateException("تعذر قراءة ملف Mega أو مفتاح فك التشفير")\n                Result(localUrl, mimeType = "video/mp4")\n            }\n            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
+            isMegaEmbedUrl(uri.toString()) -> {
+                val localUrl = MegaStreamServer.registerMegaStream(uri.toString())
+                    ?: throw IllegalStateException("تعذر قراءة ملف Mega أو مفتاح فك التشفير")
+                Result(localUrl, mimeType = "video/mp4")
+            }
+            isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
                 resolveStreamTapeMedia(uri.toString(), "https://$host/")
@@ -753,7 +758,8 @@ internal object ExternalSourceResolver {
                 val token = radixToken(index, radix)
                 unpacked = unpacked.replace(Regex("\\b" + Pattern.quote(token) + "\\b"), word)
             }
-            output.append('\n').append(unpacked)
+            output.append('
+').append(unpacked)
         }
         return output.toString()
     }
