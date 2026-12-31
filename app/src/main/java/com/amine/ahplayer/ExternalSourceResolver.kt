@@ -401,15 +401,16 @@ internal object ExternalSourceResolver {
                 is String -> {
                     valid(candidate) ?: run {
                         val raw = candidate.trim()
-                        if ((raw.startsWith("{") && raw.endsWith("}")) ||
-                            (raw.startsWith("[") && raw.endsWith("]"))) {
-                            val decoded = raw
-                                .replace("\\/", "/")
-                                .replace("\\u0026", "&")
-                                .replace("\\u003d", "=")
-                                .replace("\\u003a", ":")
-                            valid(Regex("""https://[^"\\\\\\s]+""", RegexOption.IGNORE_CASE).find(decoded)?.value?.trimEnd('\\'))
-                        } else null
+                        val parsed: Any? = when {
+                            raw.startsWith("{") && raw.endsWith("}") ->
+                                runCatching { JSONObject(raw) }.getOrNull()
+                            raw.startsWith("[") && raw.endsWith("]") ->
+                                runCatching { JSONArray(raw) }.getOrNull()
+                            else -> null
+                        }
+                        parsed?.let { nestedUrl(it, depth + 1) }
+                            ?: Regex("""https://[^"'\s\\]+""", RegexOption.IGNORE_CASE)
+                                .find(raw)?.value?.let(::valid)
                     }
                 }
                 is JSONObject -> {
