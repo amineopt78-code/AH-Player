@@ -56,6 +56,13 @@ class ExternalSourceResolverTest {
             ))
     }
 
+    @Test fun fireStreamUpgradesHttpSignedUrlToHttps() {
+        assertEquals("https://cdn.example/video.mp4?sig=abc",
+            ExternalSourceResolver.extractSignedVideoUrl(
+                mapOf("signedVideoUrl" to "http://cdn.example/video.mp4?sig=abc")
+            ))
+    }
+
     @Test fun fireStreamRejectsNonHttpsAndBlankFallbackUrls() {
         assertEquals(null, ExternalSourceResolver.extractSignedVideoUrl(mapOf(
             "signedVideoUrl" to "", "signedVideoSdUrl" to "http://cdn.example/video.mp4")))
