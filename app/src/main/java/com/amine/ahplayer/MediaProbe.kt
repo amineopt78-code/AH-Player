@@ -15,6 +15,9 @@ internal object MediaProbe {
     private const val MAX_HOPS = 6
     private const val HLS = "application/x-mpegURL"
 
+    /** The URL answered, but not with video. [finalUrl] is where the redirects ended. */
+    class NotMediaException(message: String, val finalUrl: String) : IllegalStateException(message)
+
     fun interface Opener {
         fun open(url: URL): HttpURLConnection
     }
@@ -107,7 +110,7 @@ internal object MediaProbe {
                 }
                 val mime = sniff(bytes, contentType) ?: run {
                     val hex = bytes.take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    throw IllegalStateException(
+                    throw NotMediaException(
                         "رابط $provider لا يعيد ملف فيديو: HTTP $status، url=${current.host}${current.path.orEmpty().take(160)}، " +
                             "Content-Type=${contentType.ifBlank { "unknown" }}، " +
                             "Content-Length=${connection.getHeaderField("Content-Length") ?: "?"}، bytes=$hex"
