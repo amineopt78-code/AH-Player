@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -59,6 +61,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 private data class PlaybackRequest(
     val url: String,
@@ -70,7 +74,9 @@ private data class PlaybackRequest(
     val subtitleFormat: String,
     val subtitleLanguage: String,
     val positionMs: Long,
-    val progressKey: String
+    val progressKey: String,
+    val watchtimeUrl: String,
+    val watchtimeToken: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -114,7 +120,9 @@ class MainActivity : ComponentActivity() {
             subtitleFormat = source.getStringExtra("subtitleFormat") ?: "",
             subtitleLanguage = source.getStringExtra("subtitleLanguage") ?: "ar",
             positionMs = source.getLongExtra("position", 0L).coerceAtLeast(0L),
-            progressKey = source.getStringExtra("progressKey")?.takeIf { it.isNotBlank() } ?: url
+            progressKey = source.getStringExtra("progressKey")?.takeIf { it.isNotBlank() } ?: url,
+            watchtimeUrl = source.getStringExtra("watchtimeUrl").orEmpty(),
+            watchtimeToken = source.getStringExtra("watchtimeToken").orEmpty()
         )
     }
 }
@@ -132,6 +140,8 @@ private fun WelcomeScreen() {
 @Composable
 private fun PlayerScreen(request: PlaybackRequest) {
     val context = LocalContext.current
+    val playbackScope = rememberCoroutineScope()
+    val pendingWatchSeconds = remember(request.progressKey) { androidx.compose.runtime.mutableIntStateOf(0) }
     val activity = context as? Activity
     val progressKey = request.progressKey.ifBlank { request.url }
     val progressPrefs = remember(context) { context.getSharedPreferences("ah_player_progress", Context.MODE_PRIVATE) }
@@ -254,8 +264,20 @@ private fun PlayerScreen(request: PlaybackRequest) {
     }
 
     LaunchedEffect(player, progressKey) {
+        var lastWatchTick = SystemClock.elapsedRealtime()
         while (true) {
             delay(4_000)
+            val now = SystemClock.elapsedRealtime()
+            val elapsedSeconds = ((now - lastWatchTick) / 1000L).coerceIn(0L, 2L).toInt()
+            lastWatchTick = now
+            if (player.isPlaying && request.watchtimeUrl.startsWith("https://") && request.watchtimeToken.isNotBlank()) {
+                pendingWatchSeconds.intValue += elapsedSeconds
+                if (pendingWatchSeconds.intValue >= 15) {
+                    val batch = pendingWatchSeconds.intValue.coerceAtMost(60)
+                    val saved = withContext(Dispatchers.IO) { postWatchSeconds(request.watchtimeUrl, request.watchtimeToken, batch) }
+                    if (saved) pendingWatchSeconds.intValue -= batch
+                }
+            }
             val position = player.currentPosition.coerceAtLeast(0L)
             val duration = player.duration
             if (position > 0L && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
@@ -267,6 +289,11 @@ private fun PlayerScreen(request: PlaybackRequest) {
 
     DisposableEffect(player, progressKey) {
         onDispose {
+            val remainingWatchSeconds = pendingWatchSeconds.intValue.coerceIn(0, 60)
+            if (remainingWatchSeconds > 0 && request.watchtimeUrl.startsWith("https://") && request.watchtimeToken.isNotBlank()) {
+                playbackScope.launch(Dispatchers.IO) { postWatchSeconds(request.watchtimeUrl, request.watchtimeToken, remainingWatchSeconds) }
+                pendingWatchSeconds.intValue = 0
+            }
             val position = player.currentPosition.coerceAtLeast(0L)
             val duration = player.duration
             if (position > 0L && (duration <= 0L || duration == androidx.media3.common.C.TIME_UNSET || position < duration - 8_000L)) {
@@ -417,6 +444,28 @@ private fun PlayerScreen(request: PlaybackRequest) {
     }
 }
 
+
+private fun postWatchSeconds(workerUrl: String, token: String, seconds: Int): Boolean {
+    if (seconds !in 1..60 || !workerUrl.startsWith("https://") || token.isBlank()) return false
+    var connection: HttpURLConnection? = null
+    return try {
+        connection = (URL(workerUrl.trimEnd('/') + "/v1/auth/watchtime").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8000
+            readTimeout = 8000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        connection.outputStream.use { it.write("{\\\"seconds\\\":$seconds}".toByteArray(Charsets.UTF_8)) }
+        connection.responseCode in 200..299
+    } catch (_: Exception) {
+        false
+    } finally {
+        connection?.disconnect()
+    }
+}
 
 @Composable
 private fun MiniControl(label: String, onClick: () -> Unit) {
