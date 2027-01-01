@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -266,9 +267,9 @@ private fun PlayerScreen(request: PlaybackRequest) {
     LaunchedEffect(player, progressKey) {
         var lastWatchTick = SystemClock.elapsedRealtime()
         while (true) {
-            delay(4_000)
+            delay(1_000)
             val now = SystemClock.elapsedRealtime()
-            val elapsedSeconds = ((now - lastWatchTick) / 1000L).coerceIn(0L, 2L).toInt()
+            val elapsedSeconds = ((now - lastWatchTick) / 1000L).coerceIn(0L, 5L).toInt()
             lastWatchTick = now
             if (player.isPlaying && request.watchtimeUrl.startsWith("https://") && request.watchtimeToken.isNotBlank()) {
                 pendingWatchSeconds.intValue += elapsedSeconds
