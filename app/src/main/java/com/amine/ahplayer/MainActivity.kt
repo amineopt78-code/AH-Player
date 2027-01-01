@@ -459,7 +459,7 @@ private fun postWatchSeconds(workerUrl: String, token: String, seconds: Int): Bo
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
         }
-        connection.outputStream.use { it.write("{\\"seconds\\":$seconds}".toByteArray(Charsets.UTF_8)) }
+        connection.outputStream.use { it.write("{\"seconds\":$seconds}".toByteArray(Charsets.UTF_8)) }
         connection.responseCode in 200..299
     } catch (_: Exception) {
         false
