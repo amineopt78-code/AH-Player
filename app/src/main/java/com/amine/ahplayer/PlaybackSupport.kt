@@ -55,7 +55,7 @@ internal object PlaybackSupport {
 
     /**
      * StreamWish/VidHide signed CDN URLs often have no file extension and WebView
-     * may send Accept: */* for video requests. Trust the explicit fetch destination
+     * may send a wildcard Accept header for video requests. Trust the explicit fetch destination
      * or a URL read from the visible HTML5 video element, not arbitrary subrequests.
      */
     fun isLikelyMediaCandidate(
