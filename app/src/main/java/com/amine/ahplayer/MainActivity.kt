@@ -267,7 +267,14 @@ private fun PlayerScreen(request: PlaybackRequest) {
                             value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) put(key, value)
                     }
                 }
-            }.getOrDefault(emptyMap())
+            }.getOrDefault(emptyMap()).toMutableMap().apply {
+                // Keep the same default User-Agent used by the known-working player.
+                // setDefaultRequestProperties() replaces the factory map, so this
+                // must be present in the final merged map as well.
+                if (keys.none { it.equals("User-Agent", true) }) {
+                    put("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+                }
+            }
             val mergedHeaders = PlaybackSupport.mergeHeaders(baseHeaders, resolution.headers)
             httpFactory.setDefaultRequestProperties(mergedHeaders)
             val resolvedUrl = resolution.url
