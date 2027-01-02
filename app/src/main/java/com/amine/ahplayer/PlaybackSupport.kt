@@ -53,6 +53,24 @@ internal object PlaybackSupport {
     }
     fun hasMediaExtension(url: String): Boolean = mediaRank(url) < UNKNOWN_RANK
 
+    /**
+     * StreamWish/VidHide signed CDN URLs often have no file extension and WebView
+     * may send Accept: */* for video requests. Trust the explicit fetch destination
+     * or a URL read from the visible HTML5 video element, not arbitrary subrequests.
+     */
+    fun isLikelyMediaCandidate(
+        accept: String,
+        destination: String,
+        visibleVideoElement: Boolean,
+        goFileDownload: Boolean
+    ): Boolean {
+        if (goFileDownload || visibleVideoElement || destination.equals("video", ignoreCase = true)) return true
+        val normalizedAccept = accept.lowercase(Locale.ROOT)
+        return normalizedAccept.contains("video/") ||
+            normalizedAccept.contains("application/vnd.apple.mpegurl") ||
+            normalizedAccept.contains("application/x-mpegurl")
+    }
+
     /** Rebuilds Streamtape's signed get_video URL from its substring-obfuscated page script. */
     fun buildStreamTapeMediaUrl(html: String, origin: String): String? {
         val assignment = Regex(
