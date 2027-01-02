@@ -31,6 +31,12 @@ class ExternalSourceResolverTest {
         assertFalse(ExternalSourceResolver.requiresBrowser(url))
     }
 
+    @Test fun goFileExtensionlessStorageDownloadIsRecognized() {
+        assertTrue(ExternalSourceResolver.isGoFileDirectLink(
+            "https://store1.gofile.io/download/web/AbCdEf012345"
+        ))
+    }
+
     @Test fun fireStreamSignedUrlCanBeFoundInNestedApiPayload() {
         val payload = mapOf("status" to "ok", "data" to mapOf("video" to mapOf("signedVideoUrl" to "https://cdn.example/video.mp4")))
         assertEquals("https://cdn.example/video.mp4", ExternalSourceResolver.extractSignedVideoUrl(payload))
