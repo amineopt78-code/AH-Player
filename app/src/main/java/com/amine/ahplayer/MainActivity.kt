@@ -166,7 +166,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     val value = json.optString(key)
                     if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                         !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                        value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) put(key, value)
+                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) put(key, value)
                 }
             }
         }.getOrDefault(emptyMap())
@@ -264,7 +264,7 @@ private fun PlayerScreen(request: PlaybackRequest) {
                         val value = json.optString(key)
                         if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                             !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                            value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) put(key, value)
+                            value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) put(key, value)
                     }
                 }
             }.getOrDefault(emptyMap())
