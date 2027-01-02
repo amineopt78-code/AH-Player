@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    branches: [main, fix/restore-media3-hls-module]
+    branches: [main, fix/restore-media3-hls-module, fix/restore-streamwish-vidhide-gofile]
   workflow_dispatch:
 permissions:
   contents: read
