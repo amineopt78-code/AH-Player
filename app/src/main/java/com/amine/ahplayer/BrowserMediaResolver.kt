@@ -91,9 +91,10 @@ internal object BrowserMediaResolver {
                         val array = JSONArray(raw ?: "[]")
                         for (i in 0 until array.length()) {
                             val candidate = array.optString(i)
-                            if (candidate.startsWith("https://", true) &&
-                                (PlaybackSupport.hasMediaExtension(candidate) || ExternalSourceResolver.supports(candidate) ||
-                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate) || isGoFileDownload(candidate))) {
+                            // Every value here came from a visible, non-ad HTML5 video element.
+                            // Signed CDN URLs are commonly extensionless and need not have a
+                            // recognizable provider hostname or file suffix.
+                            if (candidate.startsWith("https://", true)) {
                                 visibleVideoCandidates.add(candidate)
                                 candidates.add(candidate)
                             }
@@ -114,12 +115,15 @@ internal object BrowserMediaResolver {
                             val accept = captured?.entries
                                 ?.firstOrNull { it.key.equals("Accept", true) }
                                 ?.value.orEmpty().lowercase()
-                            val path = runCatching { URI(candidate).path.orEmpty().lowercase() }
-                                .getOrDefault("")
-                            accept.contains("video/") ||
-                                accept.contains("application/vnd.apple.mpegurl") ||
-                                accept.contains("application/x-mpegurl") ||
-                                isGoFileDownload(candidate)
+                            val destination = captured?.entries
+                                ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }
+                                ?.value.orEmpty()
+                            PlaybackSupport.isLikelyMediaCandidate(
+                                accept = accept,
+                                destination = destination,
+                                visibleVideoElement = candidate in visibleVideoCandidates,
+                                goFileDownload = isGoFileDownload(candidate)
+                            )
                         }
                     )
                     if (selected != null) {
