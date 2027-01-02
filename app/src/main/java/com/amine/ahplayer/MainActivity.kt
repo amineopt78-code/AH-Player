@@ -156,8 +156,8 @@ private fun PlayerScreen(request: PlaybackRequest) {
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
 
-    val player = remember(request.url, request.headersJson) {
-        val headers = try {
+    val httpFactory = remember(request.url, request.headersJson) {
+        val headers = runCatching {
             val json = JSONObject(request.headersJson)
             buildMap {
                 val keys = json.keys()
@@ -166,21 +166,22 @@ private fun PlayerScreen(request: PlaybackRequest) {
                     val value = json.optString(key)
                     if (key.matches(Regex("[A-Za-z0-9-]+")) &&
                         !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
-                        value.isNotBlank() && !value.contains('\r') && !value.contains('\n')) {
-                        put(key, value)
-                    }
+                        value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) put(key, value)
                 }
             }
-        } catch (_: Exception) { emptyMap() }
+        }.getOrDefault(emptyMap())
         val safeHeaders = headers.toMutableMap()
         if (!safeHeaders.keys.any { it.equals("User-Agent", true) }) {
             safeHeaders["User-Agent"] = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
         }
-        val httpFactory = DefaultHttpDataSource.Factory()
+        DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(safeHeaders)
+    }
+
+    val player = remember(request.url, request.headersJson) {
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
             .build()
