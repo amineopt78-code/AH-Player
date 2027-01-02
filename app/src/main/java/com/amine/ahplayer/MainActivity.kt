@@ -215,22 +215,63 @@ private fun PlayerScreen(request: PlaybackRequest) {
     LaunchedEffect(request, player) {
         playbackError = null
         try {
-            val resolvedUrl = withContext(Dispatchers.IO) {
-                val host = Uri.parse(request.url).host.orEmpty().lowercase()
-                when {
-                    host == "mediafire.com" || host.endsWith(".mediafire.com") ->
-                        MediaFireResolver.resolve(request.url)
-                    (host == "pixeldrain.com" || host.endsWith(".pixeldrain.com") ||
-                     host == "pixeldrain.net" || host.endsWith(".pixeldrain.net") ||
-                     host == "pixeldrain.dev" || host.endsWith(".pixeldrain.dev")) -> {
-                        val id = Regex("^/(?:u|api/file)/([A-Za-z0-9_-]+)/?$")
-                            .find(Uri.parse(request.url).path.orEmpty())?.groupValues?.get(1)
-                        if (id != null) "https://$host/api/file/$id" else request.url
+            val resolution = when {
+                ExternalSourceResolver.isGoFileSharePage(request.url) -> {
+                    val browserResult = runCatching {
+                        BrowserMediaResolver.resolve(context.applicationContext, request.url)
                     }
-                    else -> request.url
+                    browserResult.getOrElse { browserError ->
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                val apiResult = ExternalSourceResolver.resolve(request.url, context.applicationContext)
+                                BrowserMediaResolver.verifyGoFileMedia(apiResult)
+                            }
+                        }.getOrElse { apiError ->
+                            throw IllegalStateException(
+                                "تعذر GoFile عبر صفحة المعاينة (${browserError.message}) وكذلك عبر API (${apiError.message})",
+                                apiError
+                            )
+                        }
+                    }
+                }
+                ExternalSourceResolver.isStreamWishOrVidHidePage(request.url) ->
+                    BrowserMediaResolver.resolve(context.applicationContext, request.url)
+                ExternalSourceResolver.isGoFileDirectLink(request.url) ->
+                    withContext(Dispatchers.IO) { ExternalSourceResolver.resolve(request.url, context.applicationContext) }
+                else -> withContext(Dispatchers.IO) {
+                    val host = Uri.parse(request.url).host.orEmpty().lowercase()
+                    when {
+                        host == "mediafire.com" || host.endsWith(".mediafire.com") ->
+                            ExternalSourceResolver.Result(MediaFireResolver.resolve(request.url))
+                        (host == "pixeldrain.com" || host.endsWith(".pixeldrain.com") ||
+                         host == "pixeldrain.net" || host.endsWith(".pixeldrain.net") ||
+                         host == "pixeldrain.dev" || host.endsWith(".pixeldrain.dev")) -> {
+                            val id = Regex("^/(?:u|api/file)/([A-Za-z0-9_-]+)/?$")
+                                .find(Uri.parse(request.url).path.orEmpty())?.groupValues?.get(1)
+                            ExternalSourceResolver.Result(if (id != null) "https://$host/api/file/$id" else request.url)
+                        }
+                        else -> ExternalSourceResolver.Result(request.url)
+                    }
                 }
             }
+            val baseHeaders = runCatching {
+                val json = JSONObject(request.headersJson)
+                buildMap {
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val value = json.optString(key)
+                        if (key.matches(Regex("[A-Za-z0-9-]+")) &&
+                            !key.matches(Regex("(?i)^(host|content-length|connection|accept-encoding|range|transfer-encoding|upgrade)$")) &&
+                            value.isNotBlank() && !value.contains('\\r') && !value.contains('\\n')) put(key, value)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+            val mergedHeaders = PlaybackSupport.mergeHeaders(baseHeaders, resolution.headers)
+            httpFactory.setDefaultRequestProperties(mergedHeaders)
+            val resolvedUrl = resolution.url
             val itemBuilder = MediaItem.Builder().setUri(Uri.parse(resolvedUrl)).setMediaId(resolvedUrl)
+            resolution.mimeType?.takeIf { it.isNotBlank() }?.let(itemBuilder::setMimeType)
             val subtitleUri = when {
                 !request.subtitleUrl.isNullOrBlank() -> Uri.parse(request.subtitleUrl)
                 !request.subtitleText.isNullOrBlank() -> {
