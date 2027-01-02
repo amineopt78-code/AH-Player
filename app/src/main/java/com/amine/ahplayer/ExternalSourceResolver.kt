@@ -59,8 +59,11 @@ internal object ExternalSourceResolver {
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         if (!MediaProbe.isGoFileHost(host) || host == "gofile.io") return false
         val fileName = uri.path.substringAfterLast('/')
-        return Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
-            .containsMatchIn(fileName)
+        // GoFile's resolved /download/web/... links are often extensionless.
+        // Trust the dedicated download path on a verified GoFile storage host.
+        return uri.path.contains("/download/", ignoreCase = true) ||
+            Regex("""\.(mp4|mkv|webm|m4v|mov|avi|ts|m3u8)$""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(fileName)
     }
 
     fun isStreamTapeMediaUrl(input: String): Boolean {
