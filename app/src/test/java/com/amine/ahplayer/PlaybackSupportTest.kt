@@ -5,6 +5,34 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaybackSupportTest {
+
+    @Test fun extensionlessProviderMediaIsAcceptedFromVideoFetchDestination() {
+        assertEquals(true, PlaybackSupport.isLikelyMediaCandidate(
+            accept = "*/*",
+            destination = "video",
+            visibleVideoElement = false,
+            goFileDownload = false
+        ))
+    }
+
+    @Test fun extensionlessMediaFromVisibleVideoElementIsAccepted() {
+        assertEquals(true, PlaybackSupport.isLikelyMediaCandidate(
+            accept = "*/*",
+            destination = "",
+            visibleVideoElement = true,
+            goFileDownload = false
+        ))
+    }
+
+    @Test fun unrelatedExtensionlessSubrequestsAreRejected() {
+        assertEquals(false, PlaybackSupport.isLikelyMediaCandidate(
+            accept = "*/*",
+            destination = "empty",
+            visibleVideoElement = false,
+            goFileDownload = false
+        ))
+    }
+
     @Test fun goFileWebsiteTokenMatchesSha256InputContract() {
         val token = PlaybackSupport.generateGoFileWebsiteToken(
             accountToken = "account-token",
