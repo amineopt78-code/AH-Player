@@ -91,10 +91,16 @@ internal object BrowserMediaResolver {
                         val array = JSONArray(raw ?: "[]")
                         for (i in 0 until array.length()) {
                             val candidate = array.optString(i)
-                            // Every value here came from a visible, non-ad HTML5 video element.
-                            // Signed CDN URLs are commonly extensionless and need not have a
-                            // recognizable provider hostname or file suffix.
-                            if (candidate.startsWith("https://", true)) {
+                            // Do not trust every URL exposed by a visible video element:
+                            // some providers place page, poster, or wrapper URLs there.
+                            // Keep only recognizable media/provider URLs here. Extensionless
+                            // CDN requests are admitted separately when their network request
+                            // explicitly identifies itself as video/HLS.
+                            if (candidate.startsWith("https://", true) &&
+                                (PlaybackSupport.hasMediaExtension(candidate) ||
+                                 ExternalSourceResolver.supports(candidate) ||
+                                 ExternalSourceResolver.isStreamTapeMediaUrl(candidate) ||
+                                 isGoFileDownload(candidate))) {
                                 visibleVideoCandidates.add(candidate)
                                 candidates.add(candidate)
                             }
