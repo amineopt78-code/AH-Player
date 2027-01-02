@@ -53,6 +53,9 @@ internal object PlaybackSupport {
     }
     fun hasMediaExtension(url: String): Boolean = mediaRank(url) < UNKNOWN_RANK
 
+    /** A URL read from the filtered, visible HTML5 video element may be an extensionless CDN URL. */
+    fun isVisibleVideoUrl(url: String): Boolean = isPlayableHttps(url)
+
     /**
      * StreamWish/VidHide signed CDN URLs often have no file extension and WebView
      * may send a wildcard Accept header for video requests. Trust the explicit fetch destination
