@@ -15,6 +15,12 @@ class PlaybackSupportTest {
         ))
     }
 
+    @Test fun extensionlessVisibleVideoCdnUrlIsNotRejectedByItsMissingSuffix() {
+        assertEquals(true, PlaybackSupport.isVisibleVideoUrl("https://cdn.example/signed/segment?id=123"))
+        assertEquals(false, PlaybackSupport.isVisibleVideoUrl("http://cdn.example/signed/segment?id=123"))
+        assertEquals(false, PlaybackSupport.isVisibleVideoUrl("https://localhost/signed/segment?id=123"))
+    }
+
     @Test fun extensionlessMediaFromVisibleVideoElementIsAccepted() {
         assertEquals(true, PlaybackSupport.isLikelyMediaCandidate(
             accept = "*/*",
