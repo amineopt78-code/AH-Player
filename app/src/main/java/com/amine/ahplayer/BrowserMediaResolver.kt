@@ -205,11 +205,7 @@ internal object BrowserMediaResolver {
                         val providerEmbed = ExternalSourceResolver.supports(url)
                         val destination = request.requestHeaders.entries
                             .firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value.orEmpty().lowercase()
-                        // Cross-origin provider iframes often request the actual HLS/MP4
-                        // URL with a generic Accept header and no Sec-Fetch-Dest value.
-                        // Detect known media suffixes independently of those headers.
                         val looksLikeMedia = goFileDownload || providerEmbed ||
-                            PlaybackSupport.hasMediaExtension(url) ||
                             destination == "video" ||
                             accept.contains("video/") || accept.contains("application/vnd.apple.mpegurl") ||
                             accept.contains("application/x-mpegurl")
