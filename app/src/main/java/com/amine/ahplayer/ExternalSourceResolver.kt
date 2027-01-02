@@ -38,7 +38,7 @@ internal object ExternalSourceResolver {
             uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$"))
         val goFileDirectLink = isGoFileDirectLink(input)
         val streamTapePage = isStreamTapeHost(host) && uri.path.matches(Regex("^/(?:e|v|f)/[A-Za-z0-9_-]+(?:/[^/]+)?/?$"))
-        return goFileSharePage || goFileDirectLink || streamTapePage || isMegaEmbedUrl(input) || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
+        return goFileSharePage || goFileDirectLink || streamTapePage || isStreamWishHost(host) || isVidHideHost(host) || (isFireStreamHost(host) && uri.path.matches(Regex("^/(?:d|e)/[A-Za-z0-9_-]+/?$")))
     }
 
     /** Recognize MEGA file/embed URLs with a decryption key in the fragment. */
@@ -136,11 +136,6 @@ internal object ExternalSourceResolver {
         val uri = safeHttps(input)
         val host = uri.host.lowercase(Locale.ROOT)
         return when {
-            isMegaEmbedUrl(uri.toString()) -> {
-                val localUrl = MegaStreamServer.registerMegaStream(uri.toString())
-                    ?: throw IllegalStateException("تعذر قراءة ملف Mega أو مفتاح فك التشفير")
-                Result(localUrl, mimeType = "video/mp4")
-            }
             isGoFileDirectLink(uri.toString()) -> resolveGoFileDirect(uri.toString(), context)
             host == "gofile.io" && uri.path.matches(Regex("^/d/[A-Za-z0-9_-]+/?$")) -> resolveGoFile(uri, context)
             isStreamTapeHost(host) && uri.path.equals("/get_video", ignoreCase = true) ->
